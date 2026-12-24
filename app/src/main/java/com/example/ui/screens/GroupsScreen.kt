@@ -8,9 +8,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -55,6 +58,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,13 +79,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.example.config.AppConfig
 import com.example.data.local.ChannelGroupEntity
+import com.example.domain.ArtworkUrlResolver
 import com.example.domain.VideoSorter
 import com.example.model.ChannelItem
 import com.example.model.CollectionViewMode
@@ -93,13 +105,16 @@ import com.example.ui.components.CollectionViewToggleButton
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GroupEditorSheet
 import com.example.ui.components.GroupIconBadge
+import com.example.ui.components.GroupIconMapper
 import com.example.ui.components.HeaderSearchButton
 import com.example.ui.components.LumenArtworkImage
 import com.example.ui.components.LumenVideoCard
 import com.example.ui.components.OrganizeButton
 import com.example.ui.components.UnifiedVideoOverflowMenu
+import com.example.ui.theme.GroupAccentTokens
 import com.example.ui.theme.LocalLumenExtras
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.groupAccentFor
 
 private const val ALL_SUBSCRIPTIONS_GROUP_ID = -100L
 
@@ -337,7 +352,9 @@ fun GroupsScreen(
                     val rows = sortedGroups.chunked(2)
                     items(rows, key = { row -> "grow_${row.joinToString("_") { it.groupId.toString() }}" }) { pair ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(AppConfig.GRID_GUTTER_DP.dp),
                         ) {
                             pair.forEach { group ->
@@ -355,7 +372,9 @@ fun GroupsScreen(
                                     onEditGroup = { editTarget = group },
                                     onTogglePin = { onTogglePinGroup(group.groupId, !group.isPinned) },
                                     onDelete = { deleteTarget = group },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
                                 )
                             }
                             if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
@@ -549,7 +568,7 @@ private fun AllSubscriptionsTile(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .applePressScale(onClick = onClick)
+            .applePressScale(shape = RoundedCornerShape(14.dp), onClick = onClick)
             .testTag("groups_all_subscriptions_tile"),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -619,6 +638,9 @@ private fun GroupCard(
 ) {
     val extras = LocalLumenExtras.current
     var showMenu by remember { mutableStateOf(false) }
+    val accent = remember(group.groupId, extras.isDark) {
+        groupAccentFor(group.groupId, extras.isDark)
+    }
 
     val previewAvatars = remember(members) {
         members.filter { it.avatarUrl.isNotBlank() }.take(AppConfig.GROUP_CARD_MAX_AVATAR_PREVIEWS)
@@ -628,75 +650,118 @@ private fun GroupCard(
         Surface(
             modifier = modifier
                 .fillMaxWidth()
-                .applePressScale(onClick = onOpenFeed)
+                .applePressScale(shape = RoundedCornerShape(20.dp), onClick = onOpenFeed)
                 .testTag("group_card_${group.groupId}"),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(0.5.dp, if (group.isPinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extras.glassHairline),
+            border = BorderStroke(
+                width = if (group.isPinned) 1.dp else 0.75.dp,
+                color = if (group.isPinned) accent.pinnedBorder else accent.border,
+            ),
         ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Preset icon badge beside overlapping channel avatars
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GroupIconBadge(iconKey = iconKey, size = 34.dp, iconSize = 18.dp)
-                    if (previewAvatars.isNotEmpty()) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            AvatarPreviewStrip(avatars = previewAvatars.map { it.avatarUrl to it.name }, sizeDp = 24)
-                        }
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    if (group.isPinned) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = "Pinned",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Tinted visual zone: corner icon (hidden when 0 channels), corner pin, adaptive mosaic
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(112.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(accent.washTop, Color.Transparent),
+                            ),
                         )
+                        .padding(10.dp),
+                ) {
+                    if (members.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = accent.badgeBg,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(28.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = GroupIconMapper.iconFor(iconKey),
+                                    contentDescription = (iconKey ?: GroupIconKey.FOLDER).label,
+                                    tint = accent.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
+
+                    if (group.isPinned) {
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.badgeBg,
+                            border = BorderStroke(0.5.dp, accent.pinnedBorder.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(26.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Pinned",
+                                    tint = accent.accent,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    GroupAvatarMosaic(
+                        members = members,
+                        iconKey = iconKey,
+                        accent = accent,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                 }
+
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = accent.border.copy(alpha = 0.45f),
+                )
+
+                // Even-height bottom footer with title (max 2 lines) + count + single 48dp overflow menu
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .heightIn(min = 66.dp)
+                        .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
                             text = group.name,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = "${members.size} ${if (members.size == 1) "channel" else "channels"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = onEditGroup,
-                        modifier = Modifier.testTag("group_edit_${group.groupId}"),
-                    ) {
-                        Icon(
-                            Icons.Outlined.Edit,
-                            contentDescription = "Edit group",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Box {
-                        IconButton(onClick = { showMenu = true }) {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier.testTag("group_menu_${group.groupId}"),
+                        ) {
                             Icon(
-                                Icons.Rounded.MoreVert,
+                                imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "Group options",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         GroupOverflowMenu(
@@ -796,6 +861,242 @@ private fun GroupCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GroupAvatarMosaic(
+    members: List<ChannelItem>,
+    iconKey: GroupIconKey?,
+    accent: GroupAccentTokens,
+    modifier: Modifier = Modifier,
+) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    when (members.size) {
+        0 -> {
+            Surface(
+                shape = CircleShape,
+                color = accent.badgeBg,
+                border = BorderStroke(1.dp, accent.border),
+                modifier = modifier.size(60.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = GroupIconMapper.iconFor(iconKey),
+                        contentDescription = (iconKey ?: GroupIconKey.FOLDER).label,
+                        tint = accent.accent,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+        }
+        1 -> {
+            val ch = members[0]
+            MosaicAvatarTile(
+                url = ch.avatarUrl,
+                name = ch.name,
+                size = 62.dp,
+                accent = accent,
+                ringColor = accent.accent.copy(alpha = 0.72f),
+                ringWidth = 2.dp,
+                modifier = modifier,
+            )
+        }
+        2 -> {
+            Box(
+                modifier = modifier
+                    .width(84.dp)
+                    .height(50.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                MosaicAvatarTile(
+                    url = members[0].avatarUrl,
+                    name = members[0].name,
+                    size = 48.dp,
+                    accent = accent,
+                    ringColor = surfaceColor,
+                    ringWidth = 2.dp,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
+                MosaicAvatarTile(
+                    url = members[1].avatarUrl,
+                    name = members[1].name,
+                    size = 48.dp,
+                    accent = accent,
+                    ringColor = surfaceColor,
+                    ringWidth = 2.dp,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
+        }
+        3 -> {
+            Box(
+                modifier = modifier
+                    .width(78.dp)
+                    .height(74.dp),
+            ) {
+                MosaicAvatarTile(
+                    url = members[0].avatarUrl,
+                    name = members[0].name,
+                    size = 42.dp,
+                    accent = accent,
+                    ringColor = surfaceColor,
+                    ringWidth = 2.dp,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+                MosaicAvatarTile(
+                    url = members[1].avatarUrl,
+                    name = members[1].name,
+                    size = 38.dp,
+                    accent = accent,
+                    ringColor = surfaceColor,
+                    ringWidth = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 2.dp),
+                )
+                MosaicAvatarTile(
+                    url = members[2].avatarUrl,
+                    name = members[2].name,
+                    size = 38.dp,
+                    accent = accent,
+                    ringColor = surfaceColor,
+                    ringWidth = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 2.dp),
+                )
+            }
+        }
+        else -> {
+            val overflowCount = members.size - 4
+            Column(
+                modifier = modifier,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MosaicAvatarTile(
+                        url = members[0].avatarUrl,
+                        name = members[0].name,
+                        size = 37.dp,
+                        accent = accent,
+                        ringColor = surfaceColor,
+                        ringWidth = 1.5.dp,
+                        cornerShape = RoundedCornerShape(10.dp),
+                    )
+                    MosaicAvatarTile(
+                        url = members[1].avatarUrl,
+                        name = members[1].name,
+                        size = 37.dp,
+                        accent = accent,
+                        ringColor = surfaceColor,
+                        ringWidth = 1.5.dp,
+                        cornerShape = RoundedCornerShape(10.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MosaicAvatarTile(
+                        url = members[2].avatarUrl,
+                        name = members[2].name,
+                        size = 37.dp,
+                        accent = accent,
+                        ringColor = surfaceColor,
+                        ringWidth = 1.5.dp,
+                        cornerShape = RoundedCornerShape(10.dp),
+                    )
+                    Box(modifier = Modifier.size(37.dp)) {
+                        MosaicAvatarTile(
+                            url = members[3].avatarUrl,
+                            name = members[3].name,
+                            size = 37.dp,
+                            accent = accent,
+                            ringColor = surfaceColor,
+                            ringWidth = 1.5.dp,
+                            cornerShape = RoundedCornerShape(10.dp),
+                        )
+                        if (overflowCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.62f))
+                                    .border(1.5.dp, surfaceColor, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "+$overflowCount",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MosaicAvatarTile(
+    url: String,
+    name: String,
+    size: Dp,
+    accent: GroupAccentTokens,
+    ringColor: Color,
+    ringWidth: Dp,
+    cornerShape: androidx.compose.ui.graphics.Shape = CircleShape,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val resolvedUrl = remember(url) {
+        if (url.isBlank()) "" else ArtworkUrlResolver.upgradeUrl(url)
+    }
+    var loadFailed by remember(resolvedUrl) { mutableStateOf(false) }
+    val initial = remember(name) {
+        name.trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(cornerShape)
+            .background(accent.monogramBg)
+            .border(ringWidth, ringColor, cornerShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (resolvedUrl.isBlank() || loadFailed) {
+            if (initial.isNotEmpty()) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = accent.monogramFg,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Person,
+                    contentDescription = name.ifBlank { "Channel" },
+                    tint = accent.monogramFg,
+                    modifier = Modifier.size(size * 0.5f),
+                )
+            }
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(resolvedUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = name.ifBlank { "Channel avatar" },
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

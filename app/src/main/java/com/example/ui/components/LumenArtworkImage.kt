@@ -31,6 +31,7 @@ fun LumenArtworkImage(
     videoId: String = "",
     localPath: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    crossfade: Boolean = true,
 ) {
     val context = LocalContext.current
     val candidates = remember(url, videoId, localPath) {
@@ -54,11 +55,23 @@ fun LumenArtworkImage(
         return
     }
 
-    AsyncImage(
-        model = ImageRequest.Builder(context)
+    val cacheKey = remember(activeModel) {
+        when (activeModel) {
+            is File -> "file:${activeModel.absolutePath}"
+            is String -> activeModel
+            else -> activeModel.toString()
+        }
+    }
+    val request = remember(context, activeModel, cacheKey, crossfade) {
+        ImageRequest.Builder(context)
             .data(activeModel)
-            .crossfade(true)
-            .build(),
+            .memoryCacheKey(cacheKey)
+            .crossfade(crossfade)
+            .build()
+    }
+
+    AsyncImage(
+        model = request,
         contentDescription = contentDescription,
         contentScale = contentScale,
         onError = {

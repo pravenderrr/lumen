@@ -5,16 +5,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -57,6 +54,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.config.AppConfig
 import com.example.model.FormatUtils
 import com.example.model.PlayerSheetState
@@ -68,10 +66,12 @@ import com.example.playback.PlaybackUiState
 import com.example.ui.components.MultiPlaylistPickerSheet
 import com.example.ui.components.PlaylistEditDialog
 import com.example.ui.theme.LocalLumenExtras
+import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.ambientGlow
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private const val QUEUE_HEADER_ITEM_COUNT = 5
 
 @Composable
 fun WatchPlayerOverlay(
@@ -127,78 +127,45 @@ fun WatchPlayerOverlay(
 
     val queueListState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
+    val dragController = rememberQueueDragController(
+        listState = queueListState,
+        fallbackHeaderCount = QUEUE_HEADER_ITEM_COUNT,
+    )
+    val isDraggingQueueItem = dragController.isActive
 
-    val effectiveEntries = remember(state.queueEntries, state.queue) {
+    val authoritativeEntries = remember(state.queueEntries, state.queue) {
         if (state.queueEntries.size == state.queue.size && state.queueEntries.isNotEmpty()) {
             state.queueEntries
         } else {
             state.queue.mapIndexed { idx, v -> QueueEntry(queueEntryId = "qe_fb_${idx}_${v.id}", video = v) }
         }
     }
-    var draggedEntryId by remember { mutableStateOf<String?>(null) }
-    var draggedDeltaY by remember { mutableFloatStateOf(0f) }
-    var dragPointerY by remember { mutableStateOf<Float?>(null) }
-    val isDraggingQueueItem = draggedEntryId != null
+    val authoritativeEntryIds = remember(authoritativeEntries) {
+        authoritativeEntries.map { it.queueEntryId }
+    }
+    LaunchedEffect(authoritativeEntryIds) {
+        dragController.onAuthoritativeQueueChanged(authoritativeEntryIds)
+    }
 
-    val latestEntries by rememberUpdatedState(effectiveEntries)
-    val latestCurrentIndex by rememberUpdatedState(state.currentIndex)
-    val latestDraggedEntryId by rememberUpdatedState(draggedEntryId)
+    val displayEntries = dragController.effectiveEntries(authoritativeEntries)
+    val displayPlayingIndex = dragController.effectivePlayingIndex(state.currentIndex)
+
+    val latestAuthoritativeEntries by rememberUpdatedState(authoritativeEntries)
+    val latestAuthoritativeEntryIds by rememberUpdatedState(authoritativeEntryIds)
+    val latestAuthoritativePlayingIndex by rememberUpdatedState(state.currentIndex)
     val edgeScrollThresholdPx = with(density) { 64.dp.toPx() }
-    val maxEdgeScrollStepPx = with(density) { 14.dp.toPx() }
+    val edgeArmThresholdPx = with(density) { 8.dp.toPx() }
+    val maxEdgeScrollSpeedPxPerSec = with(density) { 780.dp.toPx() }
+    val queueItemHorizontalPaddingPx = with(density) { 12.dp.toPx() }
+    var measuredTrailingExcludeWidthPx by remember(density) {
+        mutableFloatStateOf(with(density) { QUEUE_REMOVE_EXCLUSION_FALLBACK_DP.toPx() })
+    }
+    val latestExcludeTrailingWidthPx by rememberUpdatedState(
+        measuredTrailingExcludeWidthPx + queueItemHorizontalPaddingPx,
+    )
 
-    LaunchedEffect(draggedEntryId) {
-        val activeId = draggedEntryId ?: return@LaunchedEffect
-        while (isActive && latestDraggedEntryId == activeId) {
-            val pointerY = dragPointerY
-            if (pointerY != null) {
-                val layoutInfo = queueListState.layoutInfo
-                val vpStart = layoutInfo.viewportStartOffset.toFloat()
-                val vpEnd = layoutInfo.viewportEndOffset.toFloat()
-                val scrollStep = when {
-                    pointerY < vpStart + edgeScrollThresholdPx -> {
-                        val factor = ((vpStart + edgeScrollThresholdPx - pointerY) / edgeScrollThresholdPx).coerceIn(0f, 1f)
-                        -maxEdgeScrollStepPx * factor
-                    }
-                    pointerY > vpEnd - edgeScrollThresholdPx -> {
-                        val factor = ((pointerY - (vpEnd - edgeScrollThresholdPx)) / edgeScrollThresholdPx).coerceIn(0f, 1f)
-                        maxEdgeScrollStepPx * factor
-                    }
-                    else -> 0f
-                }
-                if (scrollStep != 0f) {
-                    val consumed = queueListState.scrollBy(scrollStep)
-                    if (consumed != 0f) {
-                        // Keep dragged row locked visually under the user's finger during auto-scroll
-                        draggedDeltaY += consumed
-                        val updatedInfo = queueListState.layoutInfo.visibleItemsInfo
-                        val draggedInfo = updatedInfo.firstOrNull { it.key == activeId }
-                        val entriesNow = latestEntries
-                        val curIdx = entriesNow.indexOfFirst { it.queueEntryId == activeId }
-                        if (draggedInfo != null && curIdx >= 0) {
-                            val dragCenter = draggedInfo.offset + draggedInfo.size / 2f + draggedDeltaY
-                            val prevEntry = entriesNow.getOrNull(curIdx - 1)
-                            val prevInfo = prevEntry?.let { e -> updatedInfo.firstOrNull { it.key == e.queueEntryId } }
-                            val nextEntry = entriesNow.getOrNull(curIdx + 1)
-                            val nextInfo = nextEntry?.let { e -> updatedInfo.firstOrNull { it.key == e.queueEntryId } }
-                            val playingIdx = latestCurrentIndex
-                            when {
-                                curIdx - 1 >= 0 && curIdx - 1 != playingIdx && prevInfo != null && dragCenter < prevInfo.offset + prevInfo.size / 2f -> {
-                                    controller.moveQueueItem(curIdx, curIdx - 1)
-                                    draggedDeltaY += (draggedInfo.offset - prevInfo.offset)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                curIdx + 1 < entriesNow.size && curIdx + 1 != playingIdx && nextInfo != null && dragCenter > nextInfo.offset + nextInfo.size / 2f -> {
-                                    controller.moveQueueItem(curIdx, curIdx + 1)
-                                    draggedDeltaY += (draggedInfo.offset - nextInfo.offset)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            delay(16L)
-        }
+    DisposableEffect(Unit) {
+        onDispose { dragController.cancelImmediately() }
     }
 
     LaunchedEffect(showControls, state.isPlaying, isFullscreen) {
@@ -213,10 +180,18 @@ fun WatchPlayerOverlay(
             seekFeedbackText = null
         }
     }
-    LaunchedEffect(state.currentIndex) {
-        if (state.currentIndex >= 0 && !queueListState.isScrollInProgress && !isMinimized && !isDraggingQueueItem) {
-            val targetIdx = (state.currentIndex + 3).coerceAtMost((state.queue.size + 4).coerceAtLeast(0))
-            runCatching { queueListState.animateScrollToItem(targetIdx) }
+    // Track duplicate-safe active queue entry identity so structural edits, initial mounts,
+    // or transitions occurring while busy/minimized never trigger delayed scroll jumps.
+    val activeQueueEntryId = authoritativeEntries.getOrNull(state.currentIndex)?.queueEntryId ?: activeVideo.id
+    var lastSeenActiveQueueEntryId by remember { mutableStateOf(activeQueueEntryId) }
+    LaunchedEffect(activeQueueEntryId) {
+        if (activeQueueEntryId != lastSeenActiveQueueEntryId) {
+            lastSeenActiveQueueEntryId = activeQueueEntryId
+            val currentIdx = state.currentIndex
+            if (currentIdx >= 0 && !queueListState.isScrollInProgress && !isMinimized && !dragController.isActive) {
+                val targetIdx = (currentIdx + 3).coerceAtMost((state.queue.size + 4).coerceAtLeast(0))
+                runCatching { queueListState.animateScrollToItem(targetIdx) }
+            }
         }
     }
 
@@ -316,10 +291,7 @@ fun WatchPlayerOverlay(
                                 }
                                 expandProgress.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
+                                    animationSpec = MotionTokens.SmoothLayoutSpring,
                                 )
                             } else {
                                 val shouldMinimize = expandProgress.value < AppConfig.PLAYER_MINIMIZE_SETTLE_FLOOR ||
@@ -327,16 +299,13 @@ fun WatchPlayerOverlay(
                                 if (shouldMinimize) {
                                     expandProgress.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                        animationSpec = MotionTokens.exitTween(MotionTokens.CONTENT_MS),
                                     )
                                     controller.minimizePlayer()
                                 } else {
                                     expandProgress.animateTo(
                                         targetValue = 1f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        ),
+                                        animationSpec = MotionTokens.SmoothLayoutSpring,
                                     )
                                 }
                             }
@@ -427,8 +396,8 @@ fun WatchPlayerOverlay(
                 // Brief "Resumed at MM:SS" pill with one-tap Start Over
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.resumeBannerPositionMs != null && !hideAllChromeForPip && !isMinimized,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    enter = fadeIn(MotionTokens.enterTween(MotionTokens.CONTENT_MS)),
+                    exit = fadeOut(MotionTokens.exitTween(MotionTokens.CONTENT_EXIT_MS)),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 12.dp, bottom = if (showControls) 56.dp else 12.dp),
@@ -463,68 +432,98 @@ fun WatchPlayerOverlay(
             if (!isFullscreen) {
                 LazyColumn(
                     state = queueListState,
+                    userScrollEnabled = !dragController.isActive,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .pointerInput(Unit) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { startOffset ->
-                                    val hitInfo = queueListState.layoutInfo.visibleItemsInfo.firstOrNull {
-                                        startOffset.y.toInt() in it.offset..(it.offset + it.size)
-                                    } ?: return@detectDragGesturesAfterLongPress
-                                    val hitKey = hitInfo.key as? String ?: return@detectDragGesturesAfterLongPress
-                                    val entriesNow = latestEntries
-                                    val entryIdx = entriesNow.indexOfFirst { it.queueEntryId == hitKey }
-                                    if (entryIdx >= 0 && entryIdx != latestCurrentIndex) {
-                                        draggedEntryId = hitKey
-                                        draggedDeltaY = 0f
-                                        dragPointerY = startOffset.y
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                },
-                                onDrag = { change, dragAmount ->
-                                    val activeId = draggedEntryId ?: return@detectDragGesturesAfterLongPress
-                                    change.consume()
-                                    draggedDeltaY += dragAmount.y
-                                    dragPointerY = change.position.y
+                            val touchSlop = viewConfiguration.touchSlop
+                            val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
+                                val trackedPointerId = down.id
+                                val startPos = down.position
+                                var lastPos = startPos
 
-                                    val visibleItems = queueListState.layoutInfo.visibleItemsInfo
-                                    val draggedInfo = visibleItems.firstOrNull { it.key == activeId } ?: return@detectDragGesturesAfterLongPress
-                                    val entriesNow = latestEntries
-                                    val curIdx = entriesNow.indexOfFirst { it.queueEntryId == activeId }
-                                    if (curIdx < 0) return@detectDragGesturesAfterLongPress
-
-                                    val dragCenter = draggedInfo.offset + draggedInfo.size / 2f + draggedDeltaY
-                                    val playingIdx = latestCurrentIndex
-                                    val prevEntry = entriesNow.getOrNull(curIdx - 1)
-                                    val prevInfo = prevEntry?.let { e -> visibleItems.firstOrNull { it.key == e.queueEntryId } }
-                                    val nextEntry = entriesNow.getOrNull(curIdx + 1)
-                                    val nextInfo = nextEntry?.let { e -> visibleItems.firstOrNull { it.key == e.queueEntryId } }
-
-                                    when {
-                                        curIdx - 1 >= 0 && curIdx - 1 != playingIdx && prevInfo != null && dragCenter < prevInfo.offset + prevInfo.size / 2f -> {
-                                            controller.moveQueueItem(curIdx, curIdx - 1)
-                                            draggedDeltaY += (draggedInfo.offset - prevInfo.offset)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                // Wait up to longPressTimeoutMillis on Initial pass.
+                                // Abort immediately if drift exceeds touchSlop (H or V) or pointer lifts,
+                                // keeping normal/slow scrolling and quick taps 100% unconsumed.
+                                val abortedEarly = withTimeoutOrNull(longPressTimeoutMs) {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == trackedPointerId }
+                                        if (change == null || !change.pressed) {
+                                            return@withTimeoutOrNull true
                                         }
-                                        curIdx + 1 < entriesNow.size && curIdx + 1 != playingIdx && nextInfo != null && dragCenter > nextInfo.offset + nextInfo.size / 2f -> {
-                                            controller.moveQueueItem(curIdx, curIdx + 1)
-                                            draggedDeltaY += (draggedInfo.offset - nextInfo.offset)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val dx = kotlin.math.abs(change.position.x - startPos.x)
+                                        val dy = kotlin.math.abs(change.position.y - startPos.y)
+                                        if (dx > touchSlop || dy > touchSlop) {
+                                            return@withTimeoutOrNull true
+                                        }
+                                        lastPos = change.position
+                                    }
+                                    @Suppress("UNREACHABLE_CODE")
+                                    true
+                                }
+
+                                if (abortedEarly != null) return@awaitEachGesture
+
+                                val dragStarted = dragController.startDrag(
+                                    scope = scope,
+                                    authoritativeEntries = latestAuthoritativeEntries,
+                                    authoritativePlayingIndex = latestAuthoritativePlayingIndex,
+                                    pointerX = startPos.x,
+                                    pointerY = startPos.y,
+                                    containerWidthPx = size.width.toFloat(),
+                                    excludeTrailingWidthPx = latestExcludeTrailingWidthPx,
+                                    edgeScrollThresholdPx = edgeScrollThresholdPx,
+                                    maxEdgeScrollSpeedPxPerSec = maxEdgeScrollSpeedPxPerSec,
+                                    haptic = haptic,
+                                )
+                                if (!dragStarted) return@awaitEachGesture
+
+                                var liftedCleanly = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == trackedPointerId }
+                                            ?: break
+                                        val currentPos = change.position
+                                        val deltaY = currentPos.y - lastPos.y
+                                        lastPos = currentPos
+                                        // Consume on Initial pass so LazyColumn scrolling and row
+                                        // Surface click handlers never hijack drag or fire cancel.
+                                        change.consume()
+
+                                        if (!change.pressed) {
+                                            liftedCleanly = true
+                                            break
+                                        }
+                                        if (dragController.isDragging && deltaY != 0f) {
+                                            dragController.onDrag(
+                                                pointerY = currentPos.y,
+                                                deltaY = deltaY,
+                                                edgeArmThresholdPx = edgeArmThresholdPx,
+                                                haptic = haptic,
+                                            )
                                         }
                                     }
-                                },
-                                onDragEnd = {
-                                    draggedEntryId = null
-                                    draggedDeltaY = 0f
-                                    dragPointerY = null
-                                },
-                                onDragCancel = {
-                                    draggedEntryId = null
-                                    draggedDeltaY = 0f
-                                    dragPointerY = null
-                                },
-                            )
+                                } finally {
+                                    if (liftedCleanly) {
+                                        dragController.finishDrag(
+                                            scope = scope,
+                                            latestAuthoritativeIdsProvider = { latestAuthoritativeEntryIds },
+                                        ) { from, to ->
+                                            controller.moveQueueItem(from, to)
+                                        }
+                                    } else if (dragController.isDragging) {
+                                        dragController.cancelDrag(scope, reason = "pointer_interrupted")
+                                    }
+                                }
+                            }
                         },
                     contentPadding = PaddingValues(
                         start = 0.dp,
@@ -590,38 +589,76 @@ fun WatchPlayerOverlay(
                         )
                     }
                     itemsIndexed(
-                        items = effectiveEntries,
+                        items = displayEntries,
                         key = { _, entry -> entry.queueEntryId },
                         contentType = { _, _ -> "queue_row" },
                     ) { index, entry ->
                         val item = entry.video
-                        val isRowDragging = draggedEntryId == entry.queueEntryId
+                        val isRowElevated = dragController.isRowElevated(entry.queueEntryId)
                         QueueVideoRow(
                             item = item,
-                            isCurrent = index == state.currentIndex,
-                            isPast = index < state.currentIndex,
+                            isCurrent = index == displayPlayingIndex,
+                            isPast = index < displayPlayingIndex,
                             isPlaying = state.isPlaying,
-                            isDragging = isRowDragging,
-                            dragOffsetY = if (isRowDragging) draggedDeltaY else 0f,
+                            isElevated = isRowElevated,
+                            useOpaqueRestingBacking = dragController.isActive,
+                            dragOffsetYProvider = { dragController.dragOffsetFor(entry.queueEntryId) },
+                            liftProgressProvider = { dragController.liftProgressFor(entry.queueEntryId) },
+                            onTrailingExcludeWidthMeasured = { measured ->
+                                if (measured > 0f) measuredTrailingExcludeWidthPx = measured
+                            },
                             onSelect = {
-                                if (!isDraggingQueueItem) {
+                                if (!dragController.isActive) {
                                     controller.playQueueIndex(index)
                                 }
                             },
                             onChannelClick = if (item.channelUrl.isNotBlank()) {
-                                { onOpenChannel(item.channelUrl) }
+                                {
+                                    if (!dragController.isActive) onOpenChannel(item.channelUrl)
+                                }
                             } else null,
                             onRemove = {
-                                if (draggedEntryId == entry.queueEntryId) {
-                                    draggedEntryId = null
-                                    draggedDeltaY = 0f
-                                    dragPointerY = null
+                                if (!dragController.isActive) {
+                                    val anchorIdx = queueListState.firstVisibleItemIndex
+                                    val anchorOff = queueListState.firstVisibleItemScrollOffset
+                                    val visibleSlots = queueListState.layoutInfo.visibleItemsInfo.map {
+                                        QueueVisibleSlot(it.index, it.key, it.contentType)
+                                    }
+                                    val headerCount = QueueDragMath.resolveDynamicHeaderCount(
+                                        visibleSlots = visibleSlots,
+                                        queueEntryIds = authoritativeEntryIds,
+                                        fallbackHeaderCount = QUEUE_HEADER_ITEM_COUNT,
+                                    )
+                                    val removedListIdx = headerCount + index
+                                    val newTotalItems = (headerCount + authoritativeEntries.size - 1).coerceAtLeast(0)
+                                    val (safeIdx, safeOff) = QueueDragMath.computeRemovalAnchor(
+                                        removedListIndex = removedListIdx,
+                                        anchorIndex = anchorIdx,
+                                        anchorOffset = anchorOff,
+                                        newTotalItems = newTotalItems,
+                                    )
+                                    if (BuildConfig.DEBUG) {
+                                        android.util.Log.d(
+                                            "QueueReorder",
+                                            "remove idx=$index headerCount=$headerCount anchorBefore=$anchorIdx:$anchorOff " +
+                                                "anchorAfter=$safeIdx:$safeOff newTotal=$newTotalItems",
+                                        )
+                                    }
+                                    controller.removeQueueItem(index)
+                                    queueListState.requestScrollToItem(safeIdx, safeOff)
                                 }
-                                controller.removeQueueItem(index)
                             },
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
-                                .then(if (!isRowDragging) Modifier.animateItem() else Modifier),
+                                .animateItem(
+                                    fadeInSpec = null,
+                                    fadeOutSpec = null,
+                                    placementSpec = if (isRowElevated || dragController.isAwaitingHandoff) {
+                                        null
+                                    } else {
+                                        MotionTokens.SmoothIntOffsetSpring
+                                    },
+                                ),
                         )
                     }
                 }

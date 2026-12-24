@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import com.example.ui.theme.MotionTokens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -257,6 +258,7 @@ fun SwipeToDismissVideoRow(
                 } else {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                 },
+                animationSpec = MotionTokens.enterTween(MotionTokens.MICRO_MS),
                 label = "swipe_bg",
             )
             Box(

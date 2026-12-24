@@ -63,6 +63,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -157,7 +158,14 @@ fun SubscriptionsScreen(
     var showInlineSortMenu by remember { mutableStateOf(false) }
 
     val channelSort = prefs.sortFor("subs_channels", SortPreference(SortOption.TITLE_AZ, true))
-    val feedSort = prefs.sortFor("subs_feed", SortPreference(SortOption.NEWEST_TO_OLDEST, false))
+    val rawFeedSort = prefs.sortFor("subs_feed", SortPreference(SortOption.NEWEST_TO_OLDEST, false))
+    val feedSort = remember(rawFeedSort) { VideoSorter.canonicalSubscriptionSort(rawFeedSort) }
+
+    LaunchedEffect(groups, selectedGroupId) {
+        if (selectedGroupId != null && groups.none { it.groupId == selectedGroupId }) {
+            onSelectGroup(null)
+        }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -277,7 +285,14 @@ fun SubscriptionsScreen(
                             FilterChip(
                                 selected = selectedGroupId == null,
                                 onClick = { onSelectGroup(null) },
-                                label = { Text("All") },
+                                label = {
+                                    Text(
+                                        text = "All",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = extras.crimsonSoft,
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -294,22 +309,18 @@ fun SubscriptionsScreen(
                                             imageVector = Icons.Rounded.PushPin,
                                             contentDescription = "Pinned",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp),
+                                            modifier = Modifier.size(16.dp),
                                         )
                                     }
                                 } else null,
-                                label = { Text(group.name) },
-                                trailingIcon = if (selectedGroupId == group.groupId) {
-                                    {
-                                        IconButton(onClick = { onDeleteGroup(group.groupId) }) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Delete group ${group.name}",
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                } else null,
+                                label = {
+                                    Text(
+                                        text = group.name,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = extras.crimsonSoft,
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -406,10 +417,7 @@ fun SubscriptionsScreen(
                                     ) {
                                         VideoSorter.SUBSCRIPTION_FEED_SORT_OPTIONS.forEach { option ->
                                             val selected = feedSort.option == option
-                                            val asc = option == SortOption.OLDEST_TO_NEWEST ||
-                                                option == SortOption.DURATION_SHORTEST ||
-                                                option == SortOption.TITLE_AZ ||
-                                                option == SortOption.CHANNEL_AZ
+                                            val asc = VideoSorter.canonicalAscendingFor(option)
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
@@ -597,10 +605,11 @@ fun SubscriptionsScreen(
             },
             currentSort = if (subTab == 0) feedSort else channelSort,
             onSelectSort = { pref ->
-                if (subTab == 0) onSortChange("subs_feed", pref)
+                if (subTab == 0) onSortChange("subs_feed", VideoSorter.canonicalSubscriptionSort(pref))
                 else onSortChange("subs_channels", pref)
             },
             onDismiss = { showOrganizeSheet = false },
+            showDirectionToggle = subTab != 0,
             showReorderToggle = groups.size > 1,
             onToggleReorderMode = { showManageGroupsDialog = true },
             showMultiSelectToggle = subTab == 1 && filteredChannels.isNotEmpty(),

@@ -46,9 +46,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +80,9 @@ import com.example.model.PlaylistItem
 import com.example.model.VideoItem
 import com.example.ui.theme.LocalLumenExtras
 import com.example.ui.theme.LocalShowThumbnailResumeBars
+import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.rememberShouldAnimateInfinite
 
 @Composable
 fun QualityBadgePill(
@@ -196,7 +200,7 @@ fun LumenVideoCard(
         modifier = modifier
             .fillMaxWidth()
             .wrapContentHeight()
-            .applePressScale(onClick = onClick)
+            .applePressScale(shape = RoundedCornerShape(cornerDp), onClick = onClick)
             .testTag("video_card_${video.id}"),
     ) {
         Box(
@@ -516,7 +520,7 @@ fun LumenPlaylistCard(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .applePressScale(onClick = onClick)
+                .applePressScale(shape = RoundedCornerShape(10.dp), onClick = onClick)
                 .testTag("playlist_card_${playlist.id}"),
         ) {
             Box(
@@ -672,7 +676,7 @@ fun LumenChannelCard(
         Surface(
             modifier = modifier
                 .fillMaxWidth()
-                .applePressScale(onClick = onClick)
+                .applePressScale(shape = RoundedCornerShape(18.dp), onClick = onClick)
                 .testTag("channel_card_${channel.id}"),
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -764,27 +768,49 @@ fun LumenChannelCard(
 
 @Composable
 fun ShimmerVideoCard(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmer_x",
-    )
+    val shouldAnimate = rememberShouldAnimateInfinite()
+    val progressState = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "shimmer")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+            label = "shimmer_x",
+        )
+    } else {
+        null
+    }
     val base = MaterialTheme.colorScheme.surfaceVariant
     val highlight = MaterialTheme.colorScheme.surfaceContainerHigh
-    val brush = Brush.linearGradient(
-        colors = listOf(base, highlight, base),
-        start = Offset(progress * 800f - 400f, 0f),
-        end = Offset(progress * 800f + 200f, 180f),
-    )
+
+    val shimmerModifier = Modifier.drawWithCache {
+        val width = size.width.coerceAtLeast(1f)
+        val brush = Brush.linearGradient(
+            colors = listOf(base, highlight, base),
+            start = Offset(-width * 0.6f, 0f),
+            end = Offset(width * 0.2f, size.height * 0.5f),
+        )
+        onDrawBehind {
+            drawRect(color = base)
+            val p = progressState?.value ?: return@onDrawBehind
+            val translateX = p * (width * 2.2f)
+            withTransform({ translate(left = translateX, top = 0f) }) {
+                drawRect(
+                    brush = brush,
+                    topLeft = Offset(-width * 1.2f, 0f),
+                    size = androidx.compose.ui.geometry.Size(width * 2.4f, size.height),
+                )
+            }
+        }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(16.dp))
-                .background(brush),
+                .then(shimmerModifier),
         )
         Spacer(modifier = Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -792,7 +818,7 @@ fun ShimmerVideoCard(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(brush),
+                    .then(shimmerModifier),
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -801,14 +827,14 @@ fun ShimmerVideoCard(modifier: Modifier = Modifier) {
                         .fillMaxWidth(0.88f)
                         .height(14.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(brush),
+                        .then(shimmerModifier),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.55f)
                         .height(12.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(brush),
+                        .then(shimmerModifier),
                 )
             }
         }
@@ -928,8 +954,10 @@ fun FloatingScrollToTopButton(
     val haptic = LocalHapticFeedback.current
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + scaleIn(initialScale = 0.82f),
-        exit = fadeOut() + scaleOut(targetScale = 0.82f),
+        enter = fadeIn(MotionTokens.enterTween(MotionTokens.MICRO_MS)) +
+            scaleIn(initialScale = 0.86f, animationSpec = MotionTokens.enterTween(MotionTokens.MICRO_MS)),
+        exit = fadeOut(MotionTokens.exitTween(MotionTokens.MICRO_EXIT_MS)) +
+            scaleOut(targetScale = 0.86f, animationSpec = MotionTokens.exitTween(MotionTokens.MICRO_EXIT_MS)),
         modifier = modifier,
     ) {
         Box(

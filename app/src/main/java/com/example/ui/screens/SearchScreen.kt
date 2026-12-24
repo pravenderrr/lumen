@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -188,10 +192,12 @@ fun SearchScreen(
             .collect { onLoadMore() }
     }
 
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .imePadding()
             .testTag("search_screen"),
         contentAlignment = Alignment.TopCenter,
     ) {
@@ -199,6 +205,7 @@ fun SearchScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .widthIn(max = 720.dp),
             contentPadding = PaddingValues(
                 start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
@@ -501,7 +508,7 @@ fun SearchScreen(
             }
         }
 
-        // Root Box already applies .imePadding(), so scrollToTopBottomPadding excludes WindowInsets.ime
+        // Read WindowInsets.ime inside layout-phase offset lambda (zero recomposition, zero double-padding)
         FloatingScrollToTopButton(
             visible = showScrollToTop,
             onClick = { scope.launch { scrollSearchToTop() } },
@@ -513,7 +520,8 @@ fun SearchScreen(
                         .union(WindowInsets.displayCutout)
                         .only(WindowInsetsSides.Horizontal),
                 )
-                .padding(end = 16.dp, bottom = scrollToTopBottomPadding),
+                .offset { IntOffset(0, -imeInsets.getBottom(density)) }
+                .padding(end = 16.dp, bottom = scrollToTopBottomPadding.coerceAtLeast(0.dp)),
         )
     }
 

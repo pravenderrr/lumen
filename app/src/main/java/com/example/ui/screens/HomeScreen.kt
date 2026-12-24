@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,8 +72,21 @@ import com.example.ui.components.OfflineStatusPill
 import com.example.ui.components.ShimmerVideoCard
 import com.example.ui.components.UnifiedVideoOverflowMenu
 import com.example.ui.theme.LocalLumenExtras
+import com.example.ui.theme.MotionTokens
 import com.example.ui.viewmodel.HomeUiState
 import kotlinx.coroutines.launch
+
+private enum class HomeFeedPhase {
+    SHIMMER,
+    ERROR,
+    EMPTY,
+    CONTENT,
+}
+
+private data class HomeFeedTransitionKey(
+    val chipId: String,
+    val phase: HomeFeedPhase,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -177,21 +192,30 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen"),
     ) {
+        val feedPhase = when {
+            state.isLoading && displayVideos.isEmpty() -> HomeFeedPhase.SHIMMER
+            state.error != null && displayVideos.isEmpty() -> HomeFeedPhase.ERROR
+            displayVideos.isEmpty() -> HomeFeedPhase.EMPTY
+            else -> HomeFeedPhase.CONTENT
+        }
+        val feedTransitionKey = HomeFeedTransitionKey(
+            chipId = state.activeChip.id,
+            phase = feedPhase,
+        )
+
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
-                state = activeListState,
+            Crossfade(
+                targetState = feedTransitionKey,
+                animationSpec = MotionTokens.enterTween(MotionTokens.CONTENT_MS),
+                label = "home_feed_crossfade",
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(
-                    start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
-                    end = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
-                    top = 6.dp,
-                    bottom = bottomContentPadding,
-                ),
-                verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
-            ) {
-                item(key = "home_header", contentType = "header") {
+            ) { targetKey ->
+                val targetListState = chipListStates.getOrPut(targetKey.chipId) {
+                    if (targetKey.chipId == AppConfig.HOME_DEFAULT_CHIP_ID) listState else LazyListState()
+                }
+                val renderHeaderAndChips: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -223,10 +247,8 @@ fun HomeScreen(
                         }
                         HeaderSearchButton(onClick = onOpenSearch)
                     }
-                }
-
-                if (state.chips.size > 1) {
-                    item(key = "home_chips", contentType = "chips") {
+                    if (state.chips.size > 1) {
+                        Spacer(modifier = Modifier.height(AppConfig.FEED_CARD_GAP_DP.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp),
@@ -249,97 +271,210 @@ fun HomeScreen(
                     }
                 }
 
-                when {
-                    state.isLoading && displayVideos.isEmpty() -> {
-                        items(count = 4, key = { "shimmer_$it" }, contentType = { "shimmer" }) {
-                            ShimmerVideoCard()
-                        }
-                    }
-                    state.error != null && displayVideos.isEmpty() -> {
-                        item(key = "home_error", contentType = "empty") {
-                            EmptyStateView(
-                                icon = if (!isOnline) Icons.Outlined.CloudOff else Icons.Outlined.VideoLibrary,
-                                title = if (!isOnline) "You're offline" else "Couldn't load feed",
-                                subtitle = if (!isOnline) {
-                                    "Your saved MP4 downloads remain ready in Library."
-                                } else {
-                                    state.error
-                                },
-                                actionLabel = if (!isOnline) "Open Downloads" else "Try Again",
-                                onAction = if (!isOnline) onOpenDownloads else onRefresh,
-                            )
-                        }
-                    }
-                    displayVideos.isEmpty() -> {
-                        item(key = "home_empty", contentType = "empty") {
-                            EmptyStateView(
-                                icon = Icons.Outlined.VideoLibrary,
-                                title = "Nothing here yet",
-                                subtitle = "Try switching category chips or pulling down to refresh.",
-                                actionLabel = "Refresh",
-                                onAction = onRefresh,
-                            )
-                        }
-                    }
-                    else -> {
-                        itemsIndexed(
-                            items = displayVideos,
-                            key = { _, v -> "home_${state.activeChip.id}_${v.id}" },
-                            contentType = { _, _ -> "video_card" },
-                        ) { _, video ->
-                            var menuExpanded by remember { mutableStateOf(false) }
-                            LumenVideoCard(
-                                video = video,
-                                onClick = { onVideoClick(video) },
-                                onChannelClick = if (video.channelUrl.isNotBlank()) {
-                                    { onChannelClick(video.channelUrl) }
-                                } else null,
-                                trailingMenu = {
-                                    Box {
-                                        IconButton(onClick = { menuExpanded = true }) {
-                                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options", modifier = Modifier.size(20.dp))
-                                        }
-                                        UnifiedVideoOverflowMenu(
-                                            expanded = menuExpanded,
-                                            video = video,
-                                            isLiked = video.id in likedIds,
-                                            isWatchLater = video.id in watchLaterIds,
-                                            onDismiss = { menuExpanded = false },
-                                            onPlayNext = { onPlayNext(video) },
-                                            onAddToQueue = { onAddToQueue(video) },
-                                            onSaveToPlaylist = { onSaveToPlaylist(video) },
-                                            onToggleWatchLater = { onToggleWatchLater(video, video.id !in watchLaterIds) },
-                                            onToggleLike = { onToggleLike(video) },
-                                            onDownload = { onRequestDownload(video) },
-                                            onGoToChannel = if (video.channelUrl.isNotBlank()) {
-                                                { onChannelClick(video.channelUrl) }
-                                            } else null,
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                        if (state.isLoadingMore) {
-                            item(key = "home_loading_more", contentType = "loader") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(26.dp),
-                                    )
-                                }
+                when (targetKey.phase) {
+                    HomeFeedPhase.SHIMMER -> {
+                        // Use a dedicated Column so Crossfade never binds targetListState twice
+                        // when transitioning from initial empty shimmer to loaded content.
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                    end = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                    top = 6.dp,
+                                    bottom = bottomContentPadding.coerceAtLeast(0.dp),
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
+                        ) {
+                            renderHeaderAndChips()
+                            repeat(4) {
+                                ShimmerVideoCard()
                             }
                         }
                     }
-                }
+                    HomeFeedPhase.ERROR -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                end = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                top = 6.dp,
+                                bottom = bottomContentPadding.coerceAtLeast(0.dp),
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
+                        ) {
+                            item(key = "home_header", contentType = "header") {
+                                Column { renderHeaderAndChips() }
+                            }
+                            item(key = "home_error", contentType = "empty") {
+                                EmptyStateView(
+                                    icon = if (!isOnline) Icons.Outlined.CloudOff else Icons.Outlined.VideoLibrary,
+                                    title = if (!isOnline) "You're offline" else "Couldn't load feed",
+                                    subtitle = if (!isOnline) {
+                                        "Your saved MP4 downloads remain ready in Library."
+                                    } else {
+                                        state.error ?: "Please try again."
+                                    },
+                                    actionLabel = if (!isOnline) "Open Downloads" else "Try Again",
+                                    onAction = if (!isOnline) onOpenDownloads else onRefresh,
+                                )
+                            }
+                        }
+                    }
+                    HomeFeedPhase.EMPTY -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                end = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                top = 6.dp,
+                                bottom = bottomContentPadding.coerceAtLeast(0.dp),
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
+                        ) {
+                            item(key = "home_header", contentType = "header") {
+                                Column { renderHeaderAndChips() }
+                            }
+                            item(key = "home_empty", contentType = "empty") {
+                                EmptyStateView(
+                                    icon = Icons.Outlined.VideoLibrary,
+                                    title = "Nothing here yet",
+                                    subtitle = "Try switching category chips or pulling down to refresh.",
+                                    actionLabel = "Refresh",
+                                    onAction = onRefresh,
+                                )
+                            }
+                        }
+                    }
+                    HomeFeedPhase.CONTENT -> {
+                        LazyColumn(
+                            state = targetListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                end = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
+                                top = 6.dp,
+                                bottom = bottomContentPadding.coerceAtLeast(0.dp),
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
+                        ) {
+                            item(key = "home_header", contentType = "header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .padding(horizontal = 10.dp, vertical = 2.dp)
+                                        .graphicsLayer { },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = AppConfig.HOME_HEADER_TITLE,
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily(
+                                                android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD),
+                                            ),
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                                            fontSize = 23.sp,
+                                            letterSpacing = (-0.8).sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("home_header_wordmark"),
+                                    )
+                                    if (!isOnline) {
+                                        OfflineStatusPill()
+                                    }
+                                    HeaderSearchButton(onClick = onOpenSearch)
+                                }
+                            }
 
-                item(key = "home_spacer") {
-                    Spacer(modifier = Modifier.height(8.dp))
+                            if (state.chips.size > 1) {
+                                item(key = "home_chips", contentType = "chips") {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                        modifier = Modifier.testTag("home_filter_chips"),
+                                    ) {
+                                        items(state.chips, key = { "chip_${it.id}" }) { chip ->
+                                            val selected = state.activeChip.id == chip.id
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { onSelectChip(chip) },
+                                                label = { Text(chip.label, maxLines = 1) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = extras.crimsonSoft,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                                ),
+                                                modifier = Modifier.testTag("home_chip_${chip.id}"),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = displayVideos,
+                                key = { _, v -> "home_${targetKey.chipId}_${v.id}" },
+                                contentType = { _, _ -> "video_card" },
+                            ) { _, video ->
+                                var menuExpanded by remember { mutableStateOf(false) }
+                                LumenVideoCard(
+                                    video = video,
+                                    onClick = { onVideoClick(video) },
+                                    onChannelClick = if (video.channelUrl.isNotBlank()) {
+                                        { onChannelClick(video.channelUrl) }
+                                    } else null,
+                                    trailingMenu = {
+                                        Box {
+                                            IconButton(onClick = { menuExpanded = true }) {
+                                                Icon(Icons.Rounded.MoreVert, contentDescription = "More options", modifier = Modifier.size(20.dp))
+                                            }
+                                            UnifiedVideoOverflowMenu(
+                                                expanded = menuExpanded,
+                                                video = video,
+                                                isLiked = video.id in likedIds,
+                                                isWatchLater = video.id in watchLaterIds,
+                                                onDismiss = { menuExpanded = false },
+                                                onPlayNext = { onPlayNext(video) },
+                                                onAddToQueue = { onAddToQueue(video) },
+                                                onSaveToPlaylist = { onSaveToPlaylist(video) },
+                                                onToggleWatchLater = { onToggleWatchLater(video, video.id !in watchLaterIds) },
+                                                onToggleLike = { onToggleLike(video) },
+                                                onDownload = { onRequestDownload(video) },
+                                                onGoToChannel = if (video.channelUrl.isNotBlank()) {
+                                                    { onChannelClick(video.channelUrl) }
+                                                } else null,
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                            if (state.isLoadingMore) {
+                                item(key = "home_loading_more", contentType = "loader") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            item(key = "home_spacer") {
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
+                    }
                 }
             }
 

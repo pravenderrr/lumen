@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.theme.FixedIconSwap
+import com.example.ui.theme.MotionTokens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.PlaybackProgress
@@ -108,8 +110,8 @@ fun BoxScope.PlayerControlsOverlay(
     // 2× Speed Boost Pill
     AnimatedVisibility(
         visible = state.isTempSpeedBoostActive && !hideAllChromeForPip,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(MotionTokens.enterTween(MotionTokens.MICRO_MS)),
+        exit = fadeOut(MotionTokens.exitTween(MotionTokens.MICRO_EXIT_MS)),
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = 12.dp),
@@ -131,8 +133,8 @@ fun BoxScope.PlayerControlsOverlay(
     // Double-tap seek feedback
     AnimatedVisibility(
         visible = seekFeedbackText != null && !hideAllChromeForPip,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(MotionTokens.enterTween(MotionTokens.MICRO_MS)),
+        exit = fadeOut(MotionTokens.exitTween(MotionTokens.MICRO_EXIT_MS)),
         modifier = Modifier.align(Alignment.Center),
     ) {
         Surface(
@@ -257,8 +259,8 @@ fun BoxScope.PlayerControlsOverlay(
     // Standard Controls Chrome (auto-hidden before PiP shrink via hideAllChromeForPip)
     AnimatedVisibility(
         visible = showControls && !hideAllChromeForPip,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(MotionTokens.enterTween(MotionTokens.CONTENT_MS)),
+        exit = fadeOut(MotionTokens.exitTween(MotionTokens.CONTENT_EXIT_MS)),
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
@@ -299,11 +301,17 @@ fun BoxScope.PlayerControlsOverlay(
                 Spacer(Modifier.weight(1f))
                 if (state.availableSubtitles.isNotEmpty()) {
                     IconButton(onClick = { controller.toggleSubtitles() }) {
-                        Icon(
-                            imageVector = Icons.Outlined.ClosedCaption,
-                            contentDescription = "Toggle captions",
-                            tint = if (state.subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White,
-                        )
+                        FixedIconSwap(
+                            targetState = state.subtitlesEnabled,
+                            boxSize = 24.dp,
+                            label = "captions_toggle_icon",
+                        ) { enabled ->
+                            Icon(
+                                imageVector = Icons.Outlined.ClosedCaption,
+                                contentDescription = "Toggle captions",
+                                tint = if (enabled) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onRequestPip) {
@@ -345,12 +353,18 @@ fun BoxScope.PlayerControlsOverlay(
                         .testTag("player_play_pause_button"),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.isPlaying) "Pause" else "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp),
-                        )
+                        FixedIconSwap(
+                            targetState = state.isPlaying,
+                            boxSize = 36.dp,
+                            label = "player_play_pause_icon",
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = { controller.skipToNext() }) {
@@ -389,11 +403,17 @@ fun BoxScope.PlayerControlsOverlay(
                     },
                     modifier = Modifier.testTag("player_fullscreen_toggle"),
                 ) {
-                    Icon(
-                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
-                        tint = Color.White,
-                    )
+                    FixedIconSwap(
+                        targetState = isFullscreen,
+                        boxSize = 24.dp,
+                        label = "player_fullscreen_icon",
+                    ) { full ->
+                        Icon(
+                            imageVector = if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            contentDescription = if (full) "Exit fullscreen" else "Fullscreen",
+                            tint = Color.White,
+                        )
+                    }
                 }
             }
         }

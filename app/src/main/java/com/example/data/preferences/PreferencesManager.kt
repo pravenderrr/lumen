@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.config.AppConfig
+import com.example.domain.VideoSorter
 import com.example.model.CaptionTextSize
 import com.example.model.CollectionViewMode
 import com.example.model.DefaultAudioMode
@@ -205,9 +206,14 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setSortPreference(viewKey: String, preference: SortPreference) {
+        val normalized = if (viewKey == "subs_feed") {
+            VideoSorter.canonicalSubscriptionSort(preference)
+        } else {
+            preference
+        }
         context.lumenDataStore.edit { prefs ->
             val current = decodeSortMap(prefs[Keys.SORT_PREFERENCES].orEmpty()).toMutableMap()
-            current[viewKey] = preference
+            current[viewKey] = normalized
             prefs[Keys.SORT_PREFERENCES] = encodeSortMap(current)
         }
     }
@@ -265,7 +271,12 @@ class PreferencesManager(private val context: Context) {
                 val opt = parts.getOrNull(0)?.let { runCatching { SortOption.valueOf(it) }.getOrNull() }
                 val asc = parts.getOrNull(1)?.toBooleanStrictOrNull() ?: false
                 if (opt != null && keyVal[0].isNotBlank()) {
-                    result[keyVal[0]] = SortPreference(opt, asc)
+                    val pref = SortPreference(opt, asc)
+                    result[keyVal[0]] = if (keyVal[0] == "subs_feed") {
+                        VideoSorter.canonicalSubscriptionSort(pref)
+                    } else {
+                        pref
+                    }
                 }
             }
         }

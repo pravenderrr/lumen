@@ -1,9 +1,7 @@
 package com.example.ui.player
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,7 +51,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.PlaybackProgress
 import com.example.model.VideoItem
 import com.example.ui.components.LumenArtworkImage
+import com.example.ui.theme.FixedIconSwap
 import com.example.ui.theme.LocalLumenExtras
+import com.example.ui.theme.MotionTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -139,7 +139,7 @@ fun MiniPlayerBar(
                                             settleX.snapTo(dx)
                                             settleX.animateTo(
                                                 0f,
-                                                spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium),
+                                                MotionTokens.SettleSpring,
                                             )
                                         }
                                     }
@@ -155,7 +155,7 @@ fun MiniPlayerBar(
                                                 settleY.snapTo(dy)
                                                 settleY.animateTo(
                                                     0f,
-                                                    spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium),
+                                                    MotionTokens.SettleSpring,
                                                 )
                                             }
                                         }
@@ -201,10 +201,10 @@ fun MiniPlayerBar(
                                 settleX.snapTo(releaseX)
                                 settleY.snapTo(releaseY)
                                 launch {
-                                    settleX.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                    settleX.animateTo(0f, MotionTokens.SettleSpring)
                                 }
                                 launch {
-                                    settleY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                    settleY.animateTo(0f, MotionTokens.SettleSpring)
                                 }
                             }
                         }
@@ -271,12 +271,18 @@ fun MiniPlayerBar(
                         onClick = onTogglePlayPause,
                         modifier = Modifier.testTag("mini_player_play_pause"),
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(26.dp),
-                        )
+                        FixedIconSwap(
+                            targetState = isPlaying,
+                            boxSize = 28.dp,
+                            label = "mini_play_pause_icon",
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onClose,

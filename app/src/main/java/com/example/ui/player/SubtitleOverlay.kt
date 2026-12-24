@@ -33,6 +33,7 @@ import androidx.media3.common.Player
 import com.example.model.CaptionTextSize
 import com.example.model.TimedCue
 import com.example.playback.SidecarSubtitleParser
+import com.example.ui.theme.MotionTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -84,7 +85,7 @@ fun SubtitleOverlay(
     }
     val bottomPadding by animateDpAsState(
         targetValue = targetBottomPadding,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = MotionTokens.enterTween(MotionTokens.CONTENT_MS),
         label = "subtitle_bottom_pad",
     )
 
@@ -93,13 +94,13 @@ fun SubtitleOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(start = 18.dp, end = 18.dp, bottom = bottomPadding),
+            .padding(start = 18.dp, end = 18.dp, bottom = bottomPadding.coerceAtLeast(0.dp)),
         contentAlignment = Alignment.BottomCenter,
     ) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(tween(80)),
-            exit = fadeOut(tween(100)),
+            enter = fadeIn(MotionTokens.enterTween(MotionTokens.MICRO_MS)),
+            exit = fadeOut(MotionTokens.exitTween(MotionTokens.MICRO_EXIT_MS)),
         ) {
             Box(
                 modifier = Modifier

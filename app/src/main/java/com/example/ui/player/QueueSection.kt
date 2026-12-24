@@ -42,8 +42,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +62,14 @@ import com.example.model.LumenRepeatMode
 import com.example.model.PlaybackScope
 import com.example.model.VideoItem
 import com.example.ui.components.LumenArtworkImage
+import com.example.ui.theme.FixedIconSwap
 import com.example.ui.theme.LocalLumenExtras
+import com.example.ui.theme.rememberShouldAnimateInfinite
+
+internal val QUEUE_ROW_CORNER_RADIUS_DP = 10.dp
+internal val QUEUE_ROW_HORIZONTAL_PADDING_DP = 6.dp
+internal val QUEUE_REMOVE_EXCLUSION_FALLBACK_DP = 54.dp
+private val QueueRowShape = RoundedCornerShape(QUEUE_ROW_CORNER_RADIUS_DP)
 
 @Composable
 fun QueueHeaderRow(
@@ -110,18 +123,30 @@ fun QueueHeaderRow(
             }
         }
         IconButton(onClick = onToggleShuffle) {
-            Icon(
-                imageVector = Icons.Rounded.Shuffle,
-                contentDescription = "Shuffle queue",
-                tint = if (isShuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            FixedIconSwap(
+                targetState = isShuffleEnabled,
+                boxSize = 24.dp,
+                label = "shuffle_icon",
+            ) { enabled ->
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = "Shuffle queue",
+                    tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         IconButton(onClick = onCycleRepeat) {
-            Icon(
-                imageVector = if (repeatMode == LumenRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                contentDescription = "Repeat mode",
-                tint = if (repeatMode != LumenRepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            FixedIconSwap(
+                targetState = repeatMode,
+                boxSize = 24.dp,
+                label = "repeat_icon",
+            ) { mode ->
+                Icon(
+                    imageVector = if (mode == LumenRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    contentDescription = "Repeat mode",
+                    tint = if (mode != LumenRepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -137,46 +162,79 @@ fun QueueVideoRow(
     isCurrent: Boolean,
     isPast: Boolean,
     isPlaying: Boolean,
-    isDragging: Boolean = false,
-    dragOffsetY: Float = 0f,
+    isElevated: Boolean = false,
+    useOpaqueRestingBacking: Boolean = false,
+    dragOffsetYProvider: () -> Float = { 0f },
+    liftProgressProvider: () -> Float = { 0f },
+    onTrailingExcludeWidthMeasured: ((Float) -> Unit)? = null,
     onSelect: () -> Unit,
     onChannelClick: (() -> Unit)? = null,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val extras = LocalLumenExtras.current
-    val containerColor = when {
-        isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
+    val density = LocalDensity.current
+    val cornerRadiusPx = with(density) { QUEUE_ROW_CORNER_RADIUS_DP.toPx() }
+    val shadowElevationPx = with(density) { 8.dp.toPx() }
+    val liftedBorderWidthPx = with(density) { 1.dp.toPx() }
+    val rowEndPaddingPx = with(density) { QUEUE_ROW_HORIZONTAL_PADDING_DP.toPx() }
+
+    val baseContainerColor = when {
         isCurrent -> extras.crimsonSoft
+        useOpaqueRestingBacking -> MaterialTheme.colorScheme.background
         else -> Color.Transparent
     }
-    val borderStroke = when {
-        isDragging -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
-        isCurrent -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-        else -> null
-    }
+    val baseBorderStroke = if (isCurrent) {
+        BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+    } else null
+    val liftedSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val liftedBorderColor = MaterialTheme.colorScheme.primary
+
     Surface(
         onClick = onSelect,
-        shape = RoundedCornerShape(10.dp),
-        color = containerColor,
-        border = borderStroke,
-        shadowElevation = if (isDragging) 8.dp else 0.dp,
+        shape = QueueRowShape,
+        color = baseContainerColor,
+        border = baseBorderStroke,
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .zIndex(if (isDragging) 1f else 0f)
+            .zIndex(if (isElevated) 10f else 0f)
             .graphicsLayer {
-                translationY = dragOffsetY
-                val scale = if (isDragging) 1.02f else 1f
+                val lift = liftProgressProvider().coerceIn(0f, 1f)
+                translationY = dragOffsetYProvider()
+                val scale = 1f + 0.02f * lift
                 scaleX = scale
                 scaleY = scale
+                shadowElevation = lift * shadowElevationPx
+                shape = QueueRowShape
+                clip = false
             }
-            .alpha(if (isPast && !isDragging) 0.62f else 1f),
+            .drawWithContent {
+                val lift = liftProgressProvider().coerceIn(0f, 1f)
+                if (lift > 0.001f) {
+                    drawRoundRect(
+                        color = liftedSurfaceColor,
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                        alpha = lift,
+                    )
+                }
+                drawContent()
+                if (lift > 0.001f) {
+                    drawRoundRect(
+                        color = liftedBorderColor,
+                        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                        alpha = lift * 0.6f,
+                        style = Stroke(width = liftedBorderWidthPx),
+                    )
+                }
+            }
+            .alpha(if (isPast && !isElevated) 0.62f else 1f),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = AppConfig.UP_NEXT_ROW_MIN_HEIGHT_DP.dp)
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .padding(horizontal = QUEUE_ROW_HORIZONTAL_PADDING_DP, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -190,6 +248,7 @@ fun QueueVideoRow(
                     videoId = item.id,
                     localPath = item.localThumbnailPath,
                     contentDescription = item.title,
+                    crossfade = false,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -304,14 +363,22 @@ fun QueueVideoRow(
                 Icon(
                     imageVector = Icons.Rounded.DragHandle,
                     contentDescription = "Long-press row to reorder",
-                    tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
                         .size(20.dp),
                 )
                 IconButton(
                     onClick = onRemove,
-                    modifier = Modifier.testTag("queue_remove_${item.id}"),
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            val trailingSpan = (coords.boundsInParent().width + rowEndPaddingPx)
+                                .coerceAtLeast(0f)
+                            if (trailingSpan > 0f) {
+                                onTrailingExcludeWidthMeasured?.invoke(trailingSpan)
+                            }
+                        }
+                        .testTag("queue_remove_${item.id}"),
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", modifier = Modifier.size(18.dp))
                 }
@@ -322,31 +389,36 @@ fun QueueVideoRow(
 
 @Composable
 private fun PlayingEqualizerBars(isPlaying: Boolean) {
-    val transition = rememberInfiniteTransition(label = "eq_bars")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b1",
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b2",
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b3",
-    )
+    val shouldAnimate = isPlaying && rememberShouldAnimateInfinite()
+    val heights: List<Float> = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "eq_bars")
+        val bar1 by transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+            label = "b1",
+        )
+        val bar2 by transition.animateFloat(
+            initialValue = 0.9f,
+            targetValue = 0.3f,
+            animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
+            label = "b2",
+        )
+        val bar3 by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse),
+            label = "b3",
+        )
+        listOf(bar1, bar2, bar3)
+    } else {
+        listOf(0.35f, 0.55f, 0.35f)
+    }
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.Bottom,
         modifier = Modifier.height(18.dp),
     ) {
-        val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.35f, 0.55f, 0.35f)
         heights.forEach { frac ->
             Box(
                 modifier = Modifier

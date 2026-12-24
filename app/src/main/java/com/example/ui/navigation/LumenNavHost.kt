@@ -2,11 +2,14 @@ package com.example.ui.navigation
 
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,8 +64,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.example.ui.theme.MotionTokens
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -243,15 +249,12 @@ fun LumenAppShell(
         } else if (playbackState.sheetState == PlayerSheetState.MINI) {
             expandProgress.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                animationSpec = MotionTokens.exitTween(MotionTokens.CONTENT_MS),
             )
         } else {
             expandProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec = MotionTokens.SmoothLayoutSpring,
             )
         }
     }
@@ -341,7 +344,32 @@ fun LumenAppShell(
                 .fillMaxSize()
                 .consumeWindowInsets(innerPadding),
         ) {
-            when (detailRoute) {
+            AnimatedContent(
+                targetState = detailRoute,
+                transitionSpec = {
+                    val pushing = targetState != DetailRoute.None
+                    if (pushing) {
+                        (slideInHorizontally(MotionTokens.enterTween(MotionTokens.SCREEN_MS)) { (it * 0.14f).toInt() } +
+                            fadeIn(MotionTokens.enterTween(MotionTokens.SCREEN_MS)))
+                            .togetherWith(
+                                slideOutHorizontally(MotionTokens.exitTween(MotionTokens.SCREEN_EXIT_MS)) { -(it * 0.05f).toInt() } +
+                                    fadeOut(MotionTokens.exitTween(MotionTokens.SCREEN_EXIT_MS)),
+                            )
+                    } else {
+                        (slideInHorizontally(MotionTokens.enterTween(MotionTokens.SCREEN_MS)) { -(it * 0.05f).toInt() } +
+                            fadeIn(MotionTokens.enterTween(MotionTokens.SCREEN_MS)))
+                            .togetherWith(
+                                slideOutHorizontally(MotionTokens.exitTween(MotionTokens.SCREEN_EXIT_MS)) { (it * 0.14f).toInt() } +
+                                    fadeOut(MotionTokens.exitTween(MotionTokens.SCREEN_EXIT_MS)),
+                            )
+                    }
+                },
+                label = "detail_route_transition",
+                modifier = Modifier.fillMaxSize(),
+            ) { renderedDetail ->
+            val isDetailExiting = renderedDetail != detailRoute
+            Box(modifier = Modifier.fillMaxSize()) {
+            when (renderedDetail) {
                 DetailRoute.Channel -> {
                     val matchedSub = subs.firstOrNull { it.id == channelPage.channel?.id }
                     val isSub = matchedSub != null
@@ -558,7 +586,19 @@ fun LumenAppShell(
                     )
                 }
                 DetailRoute.None -> {
-                    when (activeTab) {
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            (fadeIn(MotionTokens.enterTween(MotionTokens.CONTENT_MS)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = MotionTokens.enterTween(MotionTokens.CONTENT_MS)))
+                                .togetherWith(fadeOut(MotionTokens.exitTween(MotionTokens.CONTENT_EXIT_MS)))
+                        },
+                        label = "root_tab_transition",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { renderedTab ->
+                    val isTabExiting = renderedTab != activeTab
+                    Box(modifier = Modifier.fillMaxSize()) {
+                    when (renderedTab) {
                         AppTab.HOME -> HomeScreen(
                             state = homeState,
                             isOnline = networkStatus.isOnline,
@@ -769,7 +809,37 @@ fun LumenAppShell(
                             onToggleDownloadedPlaylistPinned = { plId, pinned -> viewModel.setDownloadedPlaylistPinned(plId, pinned) },
                         )
                     }
+                    if (isTabExiting) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                        }
+                                    }
+                                },
+                        )
+                    }
+                    }
+                    }
                 }
+            }
+            if (isDetailExiting) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
+            }
+            }
             }
 
             Column(

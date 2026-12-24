@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import com.example.ui.theme.MotionTokens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -122,6 +123,7 @@ fun OrganizeBottomSheet(
     onToggleReorderMode: (() -> Unit)? = null,
     showMultiSelectToggle: Boolean = false,
     onEnterMultiSelect: (() -> Unit)? = null,
+    showDirectionToggle: Boolean = true,
     extraActionLabel: String? = null,
     extraActionIcon: ImageVector? = null,
     onExtraAction: (() -> Unit)? = null,
@@ -171,7 +173,7 @@ fun OrganizeBottomSheet(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (currentSort.option != SortOption.CUSTOM_ORDER) {
+                    if (showDirectionToggle && currentSort.option != SortOption.CUSTOM_ORDER) {
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -220,7 +222,7 @@ fun OrganizeBottomSheet(
                                     option == SortOption.OLDEST_TO_NEWEST ||
                                     option == SortOption.DURATION_SHORTEST ||
                                     option == SortOption.CUSTOM_ORDER
-                                val nextPref = if (selected && option != SortOption.CUSTOM_ORDER && !isExplicitDirection) {
+                                val nextPref = if (showDirectionToggle && selected && option != SortOption.CUSTOM_ORDER && !isExplicitDirection) {
                                     currentSort.copy(ascending = !currentSort.ascending)
                                 } else {
                                     SortPreference(option, defaultAsc)
@@ -394,8 +396,14 @@ fun BatchActionBar(
     val extras = LocalLumenExtras.current
     AnimatedVisibility(
         visible = true,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        enter = slideInVertically(
+            animationSpec = MotionTokens.SmoothIntOffsetSpring,
+            initialOffsetY = { it },
+        ) + fadeIn(MotionTokens.enterTween(MotionTokens.CONTENT_MS)),
+        exit = slideOutVertically(
+            animationSpec = MotionTokens.exitTween(MotionTokens.CONTENT_EXIT_MS),
+            targetOffsetY = { it },
+        ) + fadeOut(MotionTokens.exitTween(MotionTokens.CONTENT_EXIT_MS)),
         modifier = modifier,
     ) {
         Surface(

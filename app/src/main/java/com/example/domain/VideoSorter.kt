@@ -20,6 +20,24 @@ object VideoSorter {
         SortOption.CHANNEL_AZ,
     )
 
+    /**
+     * Stated canonical direction for each Subscriptions Feed sort option:
+     * - DESC (`false`): Newest First, Longest First, Most Views, Title (Z–A)
+     * - ASC (`true`): Oldest First, Shortest First, Title (A–Z), Channel (A–Z)
+     */
+    fun canonicalAscendingFor(option: SortOption): Boolean = when (option) {
+        SortOption.OLDEST_TO_NEWEST,
+        SortOption.DURATION_SHORTEST,
+        SortOption.TITLE_AZ,
+        SortOption.CHANNEL_AZ,
+        SortOption.CUSTOM_ORDER -> true
+        else -> false
+    }
+
+    /** Returns [preference] normalized to its stated canonical direction for Subscriptions Feed. */
+    fun canonicalSubscriptionSort(preference: SortPreference): SortPreference =
+        preference.copy(ascending = canonicalAscendingFor(preference.option))
+
     private val tieBreaker: Comparator<VideoItem> =
         compareByDescending<VideoItem> { it.fetchedAtMs }
             .thenBy { it.id }

@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AudioTrackKind
 import com.example.model.FormatUtils
+import com.example.ui.theme.FixedIconSwap
 import com.example.model.VideoItem
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackUiState
@@ -265,12 +266,18 @@ fun VideoActionPillsRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(
-                            imageVector = if (state.isActiveVideoLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                            contentDescription = "Like",
-                            tint = if (state.isActiveVideoLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        FixedIconSwap(
+                            targetState = state.isActiveVideoLiked,
+                            boxSize = 18.dp,
+                            label = "like_icon",
+                        ) { liked ->
+                            Icon(
+                                imageVector = if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
+                                contentDescription = "Like",
+                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Text(
                             text = if (state.likeCount > 0L) FormatUtils.formatCount(state.likeCount) else "Like",
                             style = compactPillTextStyle(),
@@ -293,12 +300,18 @@ fun VideoActionPillsRow(
                             .testTag("action_dislike_button"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = if (state.isActiveVideoDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
-                            contentDescription = "Dislike",
-                            tint = if (state.isActiveVideoDisliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        FixedIconSwap(
+                            targetState = state.isActiveVideoDisliked,
+                            boxSize = 18.dp,
+                            label = "dislike_icon",
+                        ) { disliked ->
+                            Icon(
+                                imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
+                                contentDescription = "Dislike",
+                                tint = if (disliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }

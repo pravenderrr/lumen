@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -845,7 +849,19 @@ fun PlaylistDetailScreen(
                 }
             }
 
-            AnimatedVisibility(visible = showSearchBar) {
+            AnimatedVisibility(
+                visible = showSearchBar,
+                enter = expandVertically(
+                    animationSpec = com.example.ui.theme.MotionTokens.enterTween(com.example.ui.theme.MotionTokens.CONTENT_MS),
+                ) + fadeIn(
+                    animationSpec = com.example.ui.theme.MotionTokens.enterTween(com.example.ui.theme.MotionTokens.CONTENT_MS),
+                ),
+                exit = shrinkVertically(
+                    animationSpec = com.example.ui.theme.MotionTokens.exitTween(com.example.ui.theme.MotionTokens.CONTENT_EXIT_MS),
+                ) + fadeOut(
+                    animationSpec = com.example.ui.theme.MotionTokens.exitTween(com.example.ui.theme.MotionTokens.CONTENT_EXIT_MS),
+                ),
+            ) {
                 CollectionSearchBar(
                     query = filterQuery,
                     placeholder = "Filter playlist videos",

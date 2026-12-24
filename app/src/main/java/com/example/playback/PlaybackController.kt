@@ -7,7 +7,9 @@ import android.graphics.BitmapFactory
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
+import com.example.BuildConfig
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
@@ -780,23 +782,65 @@ class PlaybackController(
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         _uiState.update { state ->
             val entries = state.queueEntries.ifEmpty { wrapQueueEntries(state.queue) }
-            if (fromIndex !in entries.indices || toIndex !in entries.indices || fromIndex == toIndex) {
+            val result = applyQueueMove(
+                entries = entries,
+                currentIndex = state.currentIndex,
+                fromIndex = fromIndex,
+                toIndex = toIndex,
+            ) ?: run {
+                if (BuildConfig.DEBUG) {
+                    Log.d("QueueReorder", "moveQueueItem_noop from=$fromIndex to=$toIndex size=${entries.size}")
+                }
                 return@update state
             }
-            val mutableEntries = entries.toMutableList()
-            val moved = mutableEntries.removeAt(fromIndex)
-            mutableEntries.add(toIndex, moved)
-            val newCurrent = when {
-                state.currentIndex == fromIndex -> toIndex
-                fromIndex < state.currentIndex && toIndex >= state.currentIndex -> state.currentIndex - 1
-                fromIndex > state.currentIndex && toIndex <= state.currentIndex -> state.currentIndex + 1
-                else -> state.currentIndex
+            val (movedEntries, newCurrent) = result
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    "QueueReorder",
+                    "moveQueueItem from=$fromIndex to=$toIndex current=${state.currentIndex}->$newCurrent " +
+                        "ids=${movedEntries.map { it.queueEntryId }}",
+                )
             }
             state.copy(
-                queue = mutableEntries.map { it.video },
-                queueEntries = mutableEntries,
+                queue = movedEntries.map { it.video },
+                queueEntries = movedEntries,
                 currentIndex = newCurrent,
             )
+        }
+    }
+
+    companion object {
+        /**
+         * Canonical active-track index shift when moving a queue item from [fromIndex] to [toIndex].
+         * Shared by [moveQueueItem] and the Watch Sheet's optimistic drag controller so upward and
+         * downward crossings across the playing row stay strictly in lockstep.
+         */
+        fun shiftPlayingIndex(currentIndex: Int, fromIndex: Int, toIndex: Int): Int = when {
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+
+        /**
+         * Pure queue move returning a brand-new immutable [List] of existing [QueueEntry]
+         * instances (never regenerating IDs or mutating the input list) plus the shifted
+         * playing index. Returns `null` when indices are out of bounds or identical.
+         */
+        fun applyQueueMove(
+            entries: List<QueueEntry>,
+            currentIndex: Int,
+            fromIndex: Int,
+            toIndex: Int,
+        ): Pair<List<QueueEntry>, Int>? {
+            if (fromIndex !in entries.indices || toIndex !in entries.indices || fromIndex == toIndex) {
+                return null
+            }
+            val mutableEntries = ArrayList(entries)
+            val moved = mutableEntries.removeAt(fromIndex)
+            mutableEntries.add(toIndex, moved)
+            val newCurrent = shiftPlayingIndex(currentIndex, fromIndex, toIndex)
+            return mutableEntries to newCurrent
         }
     }
 
