@@ -47,6 +47,15 @@ Ensure Android Studio or the Android SDK (API 37, JDK 17) is installed. Reposito
 
 Release builds enable R8 minification and resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`, `isCrunchPngs = false`).
 
+## CI & Releases (GitHub Actions)
+
+Workflows run on **Temurin JDK 21** using `v5` actions (`actions/checkout@v5`, `actions/setup-java@v5`, `gradle/actions/setup-gradle@v5`, `actions/upload-artifact@v5`) and `softprops/action-gh-release@v3`.
+
+- **`.github/workflows/android-ci.yml`**: On pushes and PRs to `main`/`master`, auto-generates an ephemeral `debug.keystore`, runs `:app:testDebugUnitTest`, builds `:app:assembleDebug`, and uploads `lumen-debug.apk`.
+- **`.github/workflows/release.yml`**: On `v*` tag pushes (or manual `workflow_dispatch`), runs unit tests and publishes a GitHub Release with the Lumen APK and `SHA256SUMS.txt`.
+  - With `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` secrets configured (matching alias `upload`), publishes a signed release `lumen.apk`.
+  - Without release secrets, falls back to publishing a debug-signed `lumen-debug.apk`.
+
 ## Repository Layout
 
 ```text

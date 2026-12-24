@@ -19,6 +19,8 @@ Quick, high-signal guide for Gemini (or any AI coding assistant) working on **Lu
 ./gradlew :app:testDebugUnitTest   # Run all 16 JVM/Robolectric test suites
 ```
 
+- **CI/CD**: `.github/workflows/android-ci.yml` and `.github/workflows/release.yml` run on Temurin JDK 21 with `v5` GitHub Actions, auto-generate an ephemeral `debug.keystore` per run (matching `debugConfig`), and attach `lumen.apk` (when `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` secrets are set) or fallback `lumen-debug.apk` plus `SHA256SUMS.txt` to `v*` releases.
+
 ## Active vs. Unused Dependencies (Do Not Misassume!)
 
 `gradle/libs.versions.toml` and `app/build.gradle.kts` contain template entries that are **commented out**. Verify before suggesting imports:
