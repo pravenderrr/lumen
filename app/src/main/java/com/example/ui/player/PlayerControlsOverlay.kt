@@ -383,7 +383,7 @@ fun BoxScope.PlayerControlsOverlay(
                 chapters = state.chapters,
                 sponsorSegments = state.sponsorSegments,
                 playbackSpeed = state.activePlaybackSpeed,
-                horizontalSeekPadding = 8.dp,
+                horizontalSeekPadding = if (isFullscreen) 24.dp else 16.dp,
                 onSeekFinished = { controller.seekTo(it) },
                 onOpenChapters = if (state.chapters.isNotEmpty()) onOpenChaptersSheet else null,
                 trailingAction = {

@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -223,44 +224,10 @@ fun HomeScreen(
                     if (targetKey.chipId == AppConfig.HOME_DEFAULT_CHIP_ID) listState else LazyListState()
                 }
                 val renderHeaderAndChips: @Composable () -> Unit = {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .graphicsLayer { },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_header_wordmark"),
-                        ) {
-                            LumenBrandMark(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                glyphColor = Color.White,
-                            )
-                            Text(
-                                text = AppConfig.HOME_HEADER_TITLE,
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontFamily = DisplayFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 21.sp,
-                                    letterSpacing = (-0.4).sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (!isOnline) {
-                            OfflineStatusPill()
-                        }
-                        HeaderSearchButton(onClick = onOpenSearch)
-                    }
+                    HomeBrandHeader(
+                        isOnline = isOnline,
+                        onOpenSearch = onOpenSearch,
+                    )
                     if (state.chips.size > 1) {
                         Spacer(modifier = Modifier.height(AppConfig.FEED_CARD_GAP_DP.dp))
                         LazyRow(
@@ -373,37 +340,10 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
                         ) {
                             item(key = "home_header", contentType = "header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .padding(horizontal = 10.dp, vertical = 2.dp)
-                                        .graphicsLayer { },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = AppConfig.HOME_HEADER_TITLE,
-                                        style = MaterialTheme.typography.headlineSmall.copy(
-                                            fontFamily = androidx.compose.ui.text.font.FontFamily(
-                                                android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD),
-                                            ),
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                                            fontSize = 23.sp,
-                                            letterSpacing = (-0.8).sp,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("home_header_wordmark"),
-                                    )
-                                    if (!isOnline) {
-                                        OfflineStatusPill()
-                                    }
-                                    HeaderSearchButton(onClick = onOpenSearch)
-                                }
+                                HomeBrandHeader(
+                                    isOnline = isOnline,
+                                    onOpenSearch = onOpenSearch,
+                                )
                             }
 
                             if (state.chips.size > 1) {
@@ -506,6 +446,53 @@ fun HomeScreen(
                     .padding(end = 16.dp, bottom = scrollToTopBottomPadding),
             )
         }
+    }
+}
+
+@Composable
+private fun HomeBrandHeader(
+    isOnline: Boolean,
+    onOpenSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .graphicsLayer { },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("home_header_wordmark"),
+        ) {
+            LumenBrandMark(
+                containerColor = MaterialTheme.colorScheme.primary,
+                glyphColor = Color.White,
+            )
+            Text(
+                text = AppConfig.HOME_HEADER_TITLE,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = DisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSynthesis = FontSynthesis.Weight,
+                    fontSize = 21.sp,
+                    letterSpacing = (-0.4).sp,
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!isOnline) {
+            OfflineStatusPill()
+        }
+        HeaderSearchButton(onClick = onOpenSearch)
     }
 }
 

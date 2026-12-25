@@ -5,10 +5,13 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+// NOTE: Bundled plus_jakarta_sans.ttf (via font-util) is a static 400-weight font with no `fvar`
+// variable axis table. Pair with FontSynthesis.Weight so Medium/SemiBold/Bold render distinctly.
 val DisplayFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -29,6 +32,7 @@ val LumenTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
+        fontSynthesis = FontSynthesis.Weight,
         fontSize = 30.sp,
         lineHeight = 36.sp,
         letterSpacing = (-0.5).sp,
@@ -37,6 +41,7 @@ val LumenTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
+        fontSynthesis = FontSynthesis.Weight,
         fontSize = 24.sp,
         lineHeight = 30.sp,
         letterSpacing = (-0.4).sp,
@@ -45,6 +50,7 @@ val LumenTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.SemiBold,
+        fontSynthesis = FontSynthesis.Weight,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.25).sp,
@@ -53,6 +59,7 @@ val LumenTypography = Typography(
     titleLarge = TextStyle(
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.SemiBold,
+        fontSynthesis = FontSynthesis.Weight,
         fontSize = 18.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.2).sp,

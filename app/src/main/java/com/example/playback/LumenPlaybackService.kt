@@ -104,6 +104,7 @@ class LumenPlaybackService : MediaSessionService() {
             it.addEventListener(Handler(Looper.getMainLooper()), bandwidthListener)
             bandwidthMeter = it
         }
+        appContainer.mediaSourceBuilder.setBandwidthMeter(meter)
 
         player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
@@ -330,6 +331,7 @@ class LumenPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching { appContainer.mediaSourceBuilder.setBandwidthMeter(null) }
         runCatching { bandwidthMeter?.removeEventListener(bandwidthListener) }
         bandwidthMeter = null
         runCatching { appContainer.playbackController.detachPlayer() }

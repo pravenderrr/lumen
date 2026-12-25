@@ -16,6 +16,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.example.data.network.OkHttpDownloader
 import com.example.data.network.YouTubeExtractorService
 import com.example.diagnostics.DiagnosticsLogger
@@ -53,6 +54,11 @@ class MediaSourceBuilder(
                     "Accept-Language" to "en-US,en;q=0.9",
                 ),
             )
+
+    /** Wires ExoPlayer's DefaultBandwidthMeter strictly to upstream HTTP transfers (ignores disk cache hits). */
+    fun setBandwidthMeter(meter: DefaultBandwidthMeter?) {
+        okHttpDataSourceFactory.setTransferListener(meter)
+    }
 
     /** Cached HTTP DataSource backed by the single process-wide SimpleCache. */
     private val cachedHttpDataSourceFactory: CacheDataSource.Factory by lazy {

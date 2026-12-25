@@ -76,7 +76,7 @@ fun PlaybackScrubber(
     sponsorSegments: List<SponsorSegment>,
     playbackSpeed: Float,
     showTimestamps: Boolean = true,
-    horizontalSeekPadding: Dp = 8.dp,
+    horizontalSeekPadding: Dp = 16.dp,
     onSeekFinished: (Long) -> Unit,
     onOpenChapters: (() -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
@@ -204,10 +204,15 @@ fun PlaybackScrubber(
 
             // Top row: tabular timestamps + optional clickable chapter chip on left, Fullscreen toggle on right
             if (showTimestamps || trailingAction != null) {
+                val trailingPad = if (trailingAction != null) {
+                    (horizontalSeekPadding - 12.dp).coerceAtLeast(0.dp)
+                } else {
+                    horizontalSeekPadding
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 4.dp),
+                        .padding(start = horizontalSeekPadding, end = trailingPad),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
