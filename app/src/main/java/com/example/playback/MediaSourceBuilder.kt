@@ -27,6 +27,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 class MediaSourceBuilder(
@@ -35,8 +36,16 @@ class MediaSourceBuilder(
 ) {
     private val appContext = context.applicationContext
 
+    /** Fail-fast streaming client sharing connection pool and dispatcher with okHttpClient. */
+    private val fastStreamingClient: OkHttpClient = streamingOkHttpClient.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     private val okHttpDataSourceFactory: OkHttpDataSource.Factory =
-        OkHttpDataSource.Factory(streamingOkHttpClient)
+        OkHttpDataSource.Factory(fastStreamingClient)
             .setUserAgent(OkHttpDownloader.USER_AGENT)
             .setDefaultRequestProperties(
                 mapOf(
@@ -69,6 +78,7 @@ class MediaSourceBuilder(
     fun buildMediaMetadata(
         video: VideoItem,
         artworkData: ByteArray? = null,
+        localArtworkPath: String? = null,
     ): MediaMetadata {
         val builder = MediaMetadata.Builder()
             .setTitle(video.title)
@@ -76,6 +86,13 @@ class MediaSourceBuilder(
             .setAlbumTitle("Lumen")
         if (artworkData != null && artworkData.isNotEmpty()) {
             builder.setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        } else if (!localArtworkPath.isNullOrBlank()) {
+            val uri = if (localArtworkPath.startsWith("content://") || localArtworkPath.startsWith("file://")) {
+                Uri.parse(localArtworkPath)
+            } else {
+                Uri.fromFile(File(localArtworkPath))
+            }
+            builder.setArtworkUri(uri)
         } else if (video.thumbnailUrl.isNotBlank()) {
             builder.setArtworkUri(Uri.parse(video.thumbnailUrl))
         }
@@ -86,6 +103,7 @@ class MediaSourceBuilder(
         video: VideoItem,
         uriOrPath: String,
         artworkData: ByteArray? = null,
+        localArtworkPath: String? = null,
     ): MediaSource {
         val resolvedUri = if (uriOrPath.startsWith("content://") || uriOrPath.startsWith("file://")) {
             Uri.parse(uriOrPath)
@@ -95,7 +113,7 @@ class MediaSourceBuilder(
         val mediaItem = MediaItem.Builder()
             .setMediaId(video.id)
             .setUri(resolvedUri)
-            .setMediaMetadata(buildMediaMetadata(video, artworkData))
+            .setMediaMetadata(buildMediaMetadata(video, artworkData, localArtworkPath))
             .build()
         return ProgressiveMediaSource.Factory(localDataSourceFactory)
             .createMediaSource(mediaItem)

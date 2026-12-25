@@ -65,8 +65,14 @@ fun QualitySettingsSheet(
     onToggleLoudnessNorm: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var alsoSetAsDefault by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val targetNetworkLabel = androidx.compose.runtime.remember { controller.activeDefaultNetworkLabel() }
+    val isAudioOnlySelected = state.selectedQualityLabel == "Audio Only"
+    val savedDefaultLabel = state.activeDefaultQualityLabel
+    var alsoSetAsDefault by androidx.compose.runtime.remember(state.selectedQualityLabel, savedDefaultLabel) {
+        androidx.compose.runtime.mutableStateOf(
+            !isAudioOnlySelected && state.selectedQualityLabel == savedDefaultLabel,
+        )
+    }
     val actualLabel = when {
         state.isAudioOnly -> "Audio Only"
         state.actualPlayingHeight > 0 -> "${state.actualPlayingHeight}p"
@@ -77,6 +83,7 @@ fun QualitySettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -124,10 +131,18 @@ fun QualitySettingsSheet(
                     )
                 }
             }
+            val onToggleDefault: (Boolean) -> Unit = { checked ->
+                if (!isAudioOnlySelected) {
+                    alsoSetAsDefault = checked
+                    if (checked) {
+                        controller.setQualityAsDefault(state.selectedQualityLabel)
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { alsoSetAsDefault = !alsoSetAsDefault }
+                    .clickable(enabled = !isAudioOnlySelected) { onToggleDefault(!alsoSetAsDefault) }
                     .heightIn(min = 48.dp)
                     .padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -136,21 +151,26 @@ fun QualitySettingsSheet(
                     Text(
                         text = "Also set as default ($targetNetworkLabel)",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (isAudioOnlySelected) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     )
                     Text(
-                        text = if (targetNetworkLabel == "Wi-Fi") {
-                            "Applies to future videos on Wi-Fi (and Mobile when set to Same as Wi-Fi)"
-                        } else {
-                            "Applies to future videos on Mobile Data"
+                        text = when {
+                            isAudioOnlySelected -> "Audio Only is not saved as a network video default"
+                            targetNetworkLabel == "Wi-Fi" -> "Applies to future videos on Wi-Fi (and Mobile when set to Same as Wi-Fi)"
+                            else -> "Applies to future videos on Mobile Data"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
-                    checked = alsoSetAsDefault,
-                    onCheckedChange = { alsoSetAsDefault = it },
+                    checked = !isAudioOnlySelected && alsoSetAsDefault,
+                    onCheckedChange = onToggleDefault,
+                    enabled = !isAudioOnlySelected,
                     modifier = Modifier.testTag("quality_set_default_switch"),
                 )
             }
@@ -282,6 +302,37 @@ fun QualitySettingsSheet(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("Skip Silence", modifier = Modifier.weight(1f))
                 Switch(checked = state.isSkipSilenceEnabled, onCheckedChange = onToggleSkipSilence)
+            }
+            val bgPlaySubtitle = if (state.videoBackgroundPlayOverride == null) {
+                "Using default setting"
+            } else {
+                "Override for this video only"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controller.setActiveVideoBackgroundPlay(!state.isBackgroundPlayEffective) }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Background play (this video)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = bgPlaySubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.isBackgroundPlayEffective,
+                    onCheckedChange = { controller.setActiveVideoBackgroundPlay(it) },
+                    modifier = Modifier.testTag("quality_background_play_switch"),
+                )
             }
             Spacer(Modifier.height(12.dp))
         }

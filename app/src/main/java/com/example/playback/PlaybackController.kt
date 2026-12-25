@@ -75,7 +75,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.schabi.newpipe.extractor.Page
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -101,6 +100,7 @@ data class PlaybackUiState(
     val streamError: StreamErrorInfo? = null,
     val activeQualityBadge: String = "",
     val selectedQualityLabel: String = "Auto",
+    val activeDefaultQualityLabel: String = "Auto",
     val sessionQualityOverride: String? = null,
     val actualPlayingHeight: Int = 0,
     val qualityFallbackNote: String? = null,
@@ -116,6 +116,7 @@ data class PlaybackUiState(
     val captionTextSize: CaptionTextSize = CaptionTextSize.NORMAL,
     val isAudioOnly: Boolean = false,
     val isBackgroundAudioMode: Boolean = false,
+    val videoBackgroundPlayOverride: Boolean? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val basePlaybackSpeed: Float = 1.0f,
@@ -156,6 +157,7 @@ data class PlaybackUiState(
     val playbackSpeed: Float get() = basePlaybackSpeed
     val isTempFastForward: Boolean get() = isTempSpeedBoostActive
     val effectiveSpeed: Float get() = if (isTempSpeedBoostActive) longPressBoostSpeed else basePlaybackSpeed
+    val isBackgroundPlayEffective: Boolean get() = videoBackgroundPlayOverride ?: isBackgroundAudioMode
 }
 
 @OptIn(UnstableApi::class)
@@ -246,6 +248,7 @@ class PlaybackController(
     // Tracks multi-tier retry pass per videoId (max 1 full 3-step ladder per video load)
     private var retryVideoId: String = ""
     private var retryStep: Int = 0
+    private var healthyPlaybackStartMs: Long = 0L
 
     private var currentPrefs = AppPreferences()
 
@@ -273,6 +276,13 @@ class PlaybackController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && player?.playbackState == Player.STATE_READY) {
+                if (healthyPlaybackStartMs == 0L) {
+                    healthyPlaybackStartMs = SystemClock.elapsedRealtime()
+                }
+            } else {
+                healthyPlaybackStartMs = 0L
+            }
             _uiState.update { it.copy(isPlaying = isPlaying) }
             _progress.update {
                 it.copy(
@@ -287,6 +297,13 @@ class PlaybackController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
+            if (playbackState == Player.STATE_READY && player?.isPlaying == true) {
+                if (healthyPlaybackStartMs == 0L) {
+                    healthyPlaybackStartMs = SystemClock.elapsedRealtime()
+                }
+            } else if (buffering || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                healthyPlaybackStartMs = 0L
+            }
             _uiState.update { it.copy(isBuffering = buffering, subtitleRevision = it.subtitleRevision + 1L) }
             _progress.update { it.copy(isBuffering = buffering) }
             if (playbackState == Player.STATE_ENDED) {
@@ -321,6 +338,7 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            healthyPlaybackStartMs = 0L
             setTempSpeedBoost(false)
             handlePlaybackError(error)
         }
@@ -336,6 +354,7 @@ class PlaybackController(
                         isSkipSilenceEnabled = prefs.skipSilenceEnabled,
                         isLoudnessNormEnabled = prefs.loudnessNormEnabled,
                         isBackgroundAudioMode = prefs.backgroundAudioMode,
+                        activeDefaultQualityLabel = activeDefaultQualityLabel(),
                         captionTextSize = prefs.captionTextSize,
                         longPressBoostSpeed = prefs.longPressBoostSpeed,
                         doubleTapSeekSeconds = prefs.doubleTapSeekSeconds,
@@ -355,11 +374,13 @@ class PlaybackController(
             connectivityMonitor.status.collect { net ->
                 if (net.networkEpoch != lastEpoch) {
                     lastEpoch = net.networkEpoch
+                    _uiState.update { it.copy(activeDefaultQualityLabel = activeDefaultQualityLabel()) }
                     val p = player
                     val active = _uiState.value.activeVideo
                     if (net.isOnline && p != null && p.playerError != null && active != null) {
                         retryVideoId = ""
                         retryStep = 0
+                        healthyPlaybackStartMs = 0L
                         p.prepare()
                         p.playWhenReady = true
                         _uiState.update { it.copy(streamError = null, isRetryingStream = false) }
@@ -539,6 +560,7 @@ class PlaybackController(
         historyTracker.reset()
         retryVideoId = video.id
         retryStep = 0
+        healthyPlaybackStartMs = 0L
         resetTempSpeedBoost()
     }
 
@@ -591,6 +613,7 @@ class PlaybackController(
                 activePlaybackSpeed = initSpeed,
                 isTempSpeedBoostActive = false,
                 isAudioOnly = forceAudioOnly,
+                videoBackgroundPlayOverride = null,
                 sponsorSegments = emptyList(),
                 skipUndo = null,
                 chapters = emptyList(),
@@ -653,6 +676,7 @@ class PlaybackController(
                 basePlaybackSpeed = initSpeed,
                 activePlaybackSpeed = initSpeed,
                 isTempSpeedBoostActive = false,
+                videoBackgroundPlayOverride = null,
                 sponsorSegments = emptyList(),
                 skipUndo = null,
                 chapters = emptyList(),
@@ -699,6 +723,7 @@ class PlaybackController(
                 qualityFallbackNote = null,
                 actualPlayingHeight = 0,
                 selectedQualityLabel = if (state.isAudioOnly) "Audio Only" else "Auto",
+                videoBackgroundPlayOverride = null,
                 sponsorSegments = emptyList(),
                 skipUndo = null,
                 chapters = emptyList(),
@@ -727,7 +752,7 @@ class PlaybackController(
         retryVideoId = active.id
         retryStep = 0
         if (forceFreshExtract) {
-            queuePreloader.consume(active.id)
+            queuePreloader.invalidate(active.id)
             mediaSourceBuilder.evictVideoCache(active.id)
         }
         val resumePos = _progress.value.positionMs
@@ -842,6 +867,36 @@ class PlaybackController(
             mutableEntries.add(toIndex, moved)
             val newCurrent = shiftPlayingIndex(currentIndex, fromIndex, toIndex)
             return mutableEntries to newCurrent
+        }
+
+        const val SUSTAINED_PLAYBACK_RESET_MS: Long = 15_000L
+
+        /** True when a playback error indicates an expired, denied, or bad-range stream URL. */
+        fun isExpiredOrRangeError(errorCode: Int, httpStatus: Int?): Boolean =
+            httpStatus == 403 ||
+                httpStatus == 410 ||
+                httpStatus == 416 ||
+                (errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                    (httpStatus == null || httpStatus in 400..499))
+
+        /** True when a playback error likely stems from a corrupt/truncated cache entry or byte-range mismatch. */
+        fun isCacheOrRangeError(errorCode: Int, httpStatus: Int?, causeMessage: String?): Boolean =
+            httpStatus == 416 ||
+                errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                (causeMessage?.contains("cache", ignoreCase = true) == true)
+
+        /** True when a playback error is likely transient and benefits from short backoff before retry. */
+        fun isTransientNetworkError(errorCode: Int, httpStatus: Int?): Boolean =
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                (httpStatus != null && httpStatus >= 500)
+
+        /** Short automatic backoff (350ms -> 750ms) for transient network failures. */
+        fun transientBackoffMs(retryStep: Int): Long = when (retryStep) {
+            0 -> 350L
+            1 -> 750L
+            else -> 800L
         }
     }
 
@@ -1028,12 +1083,24 @@ class PlaybackController(
             }
         }
 
+        val expiredOrRange = isExpiredOrRangeError(error.errorCode, httpStatus)
+        val cacheOrRange = isCacheOrRangeError(error.errorCode, httpStatus, error.cause?.message)
+        val transientNetwork = isTransientNetworkError(error.errorCode, httpStatus)
+
+        // Skip retrying dead cached URLs on 403/410/416/4xx bad HTTP status and go straight to fresh extraction.
+        if (retryStep == 0 && expiredOrRange) {
+            retryStep = 1
+        }
+
         when (retryStep) {
             0 -> {
                 retryStep = 1
                 _uiState.update { it.copy(isRetryingStream = true, retryStatusMessage = "Retrying stream…", streamError = null) }
                 retryJob = scope.launch {
                     withContext(Dispatchers.IO) { mediaSourceBuilder.evictVideoCache(active.id) }
+                    if (transientNetwork) {
+                        delay(transientBackoffMs(0))
+                    }
                     if (token != sessionToken.get()) return@launch
                     val bundle = activeBundle
                     val audioOpt = _uiState.value.selectedAudioTrack ?: bundle?.let {
@@ -1070,8 +1137,13 @@ class PlaybackController(
                 retryStep = 2
                 _uiState.update { it.copy(isRetryingStream = true, retryStatusMessage = "Refreshing stream URLs…", streamError = null) }
                 retryJob = scope.launch {
-                    queuePreloader.consume(active.id)
-                    withContext(Dispatchers.IO) { mediaSourceBuilder.evictVideoCache(active.id) }
+                    queuePreloader.invalidate(active.id)
+                    if (cacheOrRange || expiredOrRange || transientNetwork) {
+                        withContext(Dispatchers.IO) { mediaSourceBuilder.evictVideoCache(active.id) }
+                    }
+                    if (transientNetwork) {
+                        delay(transientBackoffMs(1))
+                    }
                     val refreshed = extractor.fetchStreamBundle(active.url)
                     if (token != sessionToken.get()) return@launch
                     refreshed.onSuccess { bundle ->
@@ -1252,10 +1324,14 @@ class PlaybackController(
 
             if (!localUri.isNullOrBlank()) {
                 activeLocalFileUri = localUri
-                val thumbBytes = loadArtworkBytes(video, localDownload?.localThumbnailPath)
                 if (token != sessionToken.get()) return@launch
                 waitForPlayerAttached()
-                val source = mediaSourceBuilder.buildLocalMediaSource(video, localUri, thumbBytes)
+                val source = mediaSourceBuilder.buildLocalMediaSource(
+                    video = video,
+                    uriOrPath = localUri,
+                    artworkData = null,
+                    localArtworkPath = localDownload?.localThumbnailPath,
+                )
                 player?.let { p ->
                     p.setMediaSource(source)
                     p.setPlaybackParameters(PlaybackParameters(_uiState.value.effectiveSpeed))
@@ -1289,7 +1365,7 @@ class PlaybackController(
             val bundleResult = if (bypassCache || forceH264) {
                 extractor.fetchStreamBundle(video.url)
             } else {
-                queuePreloader.consume(video.id)?.let { Result.success(it) }
+                queuePreloader.peek(video.id)?.let { Result.success(it) }
                     ?: extractor.fetchStreamBundle(video.url)
             }
 
@@ -1343,10 +1419,8 @@ class PlaybackController(
                     else -> "AUTO"
                 }
 
-                val thumbBytes = loadArtworkBytes(enriched, null)
-                if (token != sessionToken.get()) return@launch
-
                 waitForPlayerAttached()
+                if (token != sessionToken.get()) return@launch
                 runCatching {
                     applyMediaSource(
                         video = enriched,
@@ -1355,7 +1429,7 @@ class PlaybackController(
                         subtitleOpt = null,
                         seekToMs = resumeMs,
                         autoPlay = true,
-                        artworkData = thumbBytes,
+                        artworkData = null,
                         bypassCache = bypassCache,
                     )
                 }.onFailure { err ->
@@ -1532,14 +1606,7 @@ class PlaybackController(
         setTempSpeedBoost(false)
 
         if (alsoSetAsDefault && label != "Audio Only") {
-            scope.launch {
-                val onWifi = connectivityMonitor.isCurrentlyWifi()
-                if (onWifi || currentPrefs.mobileQualityLabel == "Same as Wi-Fi") {
-                    preferencesManager.setWifiQuality(label)
-                } else {
-                    preferencesManager.setMobileQuality(label)
-                }
-            }
+            setQualityAsDefault(label)
         }
 
         if (label == "Audio Only") {
@@ -1897,6 +1964,23 @@ class PlaybackController(
         scope.launch { preferencesManager.setBackgroundAudioMode(next) }
     }
 
+    /** Overrides background play strictly for the currently active video without mutating global prefs. */
+    fun setActiveVideoBackgroundPlay(enabled: Boolean) {
+        _uiState.update { it.copy(videoBackgroundPlayOverride = enabled) }
+    }
+
+    /** Flushes watch history and pauses playback when leaving foreground with background play disabled. */
+    fun pauseIfPlayingForBackground() {
+        if (_uiState.value.isBackgroundPlayEffective) return
+        runOnMain {
+            val p = player ?: return@runOnMain
+            if (p.isPlaying || p.playWhenReady) {
+                flushWatchHistory()
+                p.pause()
+            }
+        }
+    }
+
     fun toggleZoomToFill() {
         _uiState.update { state ->
             if (state.sheetState != PlayerSheetState.FULLSCREEN) state.copy(isZoomToFill = false)
@@ -1967,6 +2051,8 @@ class PlaybackController(
             doubleTapSeekSeconds = currentPrefs.doubleTapSeekSeconds,
             basePlaybackSpeed = currentPrefs.defaultPlaybackSpeed,
             activePlaybackSpeed = currentPrefs.defaultPlaybackSpeed,
+            isBackgroundAudioMode = currentPrefs.backgroundAudioMode,
+            activeDefaultQualityLabel = activeDefaultQualityLabel(),
         )
         _progress.value = PlaybackProgress()
     }
@@ -2153,6 +2239,15 @@ class PlaybackController(
                         }
                     }
 
+                    if (playing && p.playbackState == Player.STATE_READY &&
+                        healthyPlaybackStartMs > 0L &&
+                        retryStep > 0 &&
+                        SystemClock.elapsedRealtime() - healthyPlaybackStartMs >= SUSTAINED_PLAYBACK_RESET_MS
+                    ) {
+                        retryVideoId = active.id
+                        retryStep = 0
+                    }
+
                     historyTracker.maybeSaveThrottled(scope, active.id, pos, dur, playing)
                 }
                 delay(AppConfig.PROGRESS_TICK_MS)
@@ -2175,6 +2270,35 @@ class PlaybackController(
             "Wi-Fi"
         } else {
             "Mobile Data"
+        }
+    }
+
+    /** Saved default video quality label for the currently active network. */
+    fun activeDefaultQualityLabel(): String {
+        return if (connectivityMonitor.isCurrentlyWifi() || currentPrefs.mobileQualityLabel == "Same as Wi-Fi") {
+            currentPrefs.wifiQualityLabel
+        } else {
+            currentPrefs.mobileQualityLabel
+        }
+    }
+
+    /** Persists [label] immediately as the default quality for the active network (ignores "Audio Only"). */
+    fun setQualityAsDefault(label: String) {
+        if (label.isBlank() || label == "Audio Only") return
+        val onWifi = connectivityMonitor.isCurrentlyWifi()
+        val saveToWifi = onWifi || currentPrefs.mobileQualityLabel == "Same as Wi-Fi"
+        currentPrefs = if (saveToWifi) {
+            currentPrefs.copy(wifiQualityLabel = label)
+        } else {
+            currentPrefs.copy(mobileQualityLabel = label)
+        }
+        _uiState.update { it.copy(activeDefaultQualityLabel = label) }
+        scope.launch {
+            if (saveToWifi) {
+                preferencesManager.setWifiQuality(label)
+            } else {
+                preferencesManager.setMobileQuality(label)
+            }
         }
     }
 
@@ -2327,41 +2451,6 @@ class PlaybackController(
                     sample *= 2
                 }
                 BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            }.getOrNull()
-        }
-
-    private suspend fun loadArtworkBytes(video: VideoItem, localPath: String?): ByteArray? =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val raw = when {
-                    !localPath.isNullOrBlank() && File(localPath).exists() -> File(localPath).readBytes()
-                    video.thumbnailUrl.isNotBlank() -> {
-                        val req = Request.Builder().url(video.thumbnailUrl).build()
-                        okHttpClient.newCall(req).execute().use { res ->
-                            if (res.isSuccessful) res.body?.bytes() else null
-                        }
-                    }
-                    else -> null
-                } ?: return@runCatching null
-
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
-                var sample = 1
-                val maxDim = AppConfig.NOTIFICATION_ARTWORK_MAX_DIMENSION
-                while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
-                    sample *= 2
-                }
-                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts) ?: return@runCatching null
-                val out = ByteArrayOutputStream()
-                var quality = 85
-                do {
-                    out.reset()
-                    bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                    quality -= 12
-                } while (out.size() > AppConfig.NOTIFICATION_ARTWORK_MAX_BYTES && quality >= 35)
-                bmp.recycle()
-                out.toByteArray()
             }.getOrNull()
         }
 }

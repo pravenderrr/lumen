@@ -74,13 +74,13 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(
                 playbackState.isPlaying,
-                playbackState.isBackgroundAudioMode,
+                playbackState.isBackgroundPlayEffective,
                 playbackState.isAudioOnly,
                 playbackState.activeVideo?.id,
             ) {
                 pipController.updateParams(
                     autoEnter = playbackState.isPlaying &&
-                        !playbackState.isBackgroundAudioMode &&
+                        !playbackState.isBackgroundPlayEffective &&
                         !playbackState.isAudioOnly &&
                         playbackState.activeVideo != null,
                     isPlaying = playbackState.isPlaying,
@@ -177,6 +177,17 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations &&
+            !isInPictureInPictureMode &&
+            !isInPipModeState &&
+            !isTransitioningToPipState
+        ) {
+            viewModel.playbackController.pauseIfPlayingForBackground()
         }
     }
 
