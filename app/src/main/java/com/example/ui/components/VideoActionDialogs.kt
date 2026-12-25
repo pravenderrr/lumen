@@ -233,8 +233,9 @@ fun MultiPlaylistPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val extras = LocalLumenExtras.current
+    val localPlaylists = remember(playlists) { playlists.filter { it.isLocal && !it.isDownloaded } }
     var newName by remember { mutableStateOf("") }
-    var showCreateField by remember { mutableStateOf(playlists.isEmpty()) }
+    var showCreateField by remember { mutableStateOf(localPlaylists.isEmpty()) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -301,9 +302,9 @@ fun MultiPlaylistPickerSheet(
                 }
             }
 
-            if (playlists.isNotEmpty()) {
+            if (localPlaylists.isNotEmpty()) {
                 HorizontalDivider(color = extras.glassHairline)
-                playlists.filter { !it.isDownloaded }.forEach { pl ->
+                localPlaylists.forEach { pl ->
                     val isMember = pl.id in containingPlaylistIds
                     Surface(
                         onClick = { onToggleMembership(pl, !isMember) },

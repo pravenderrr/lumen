@@ -14,6 +14,7 @@ Ad-free, zero-login native Android YouTube streaming built with Kotlin, Jetpack 
 - **Refined player & navigation UI**: YouTube-style stacked full-width Canvas scrubber (draw-phase interpolation, 1 s timestamp updates, balanced `16.dp` portrait / `24.dp` fullscreen margins, drag preview bubble), `LumenBrandMark` + `Plus Jakarta Sans` Home wordmark, and a sliding-pill bottom navigation bar.
 - **Smooth Up Next queue management**: Gesture-driven drag-and-drop reordering (`QueueDragController`) with anchored viewport stability and lockstep spring settling.
 - **Offline MP4 downloads & local backup**: Background download service (`LumenDownloadService`), MP4 muxing (`Mp4MuxerHelper`), SAF folder organization (`DownloadsOrganizer`), JSON backup export/restore (`LumenExporter`), and Takeout CSV / NewPipe JSON subscription import (`SubscriptionImporter`).
+- **Playlist Organizer & multi-select**: Dedicated `PlaylistOrganizerSheet` for copying (default) or moving single/selected videos into one or more local editable playlists (`isLocal && !isDownloaded`), live overlap badges (`"X/Y already in playlist"`), search (> 5 playlists), inline `+ New Playlist` auto-checked creation, exact snapshot-backed Undo on Move, safe-copy playlist merging from Library, and a horizontally scrollable `BatchActionBar` that floats cleanly above the bottom nav bar and `MiniPlayerBar`.
 - **Dynamic visual polish**: Material 3 OLED dark & crisp light themes with Palette-derived artwork accents, centered adaptive/monochrome launcher icons, lifecycle-aware animations, and `MotionTokens`.
 
 ## Tech Stack
@@ -60,7 +61,7 @@ keytool -genkeypair -v \
 # Build debug APK
 ./gradlew :app:assembleDebug
 
-# Run all 19 local JVM & Robolectric unit test suites
+# Run all 20 local JVM & Robolectric unit test suites
 ./gradlew :app:testDebugUnitTest
 ```
 
@@ -111,12 +112,12 @@ Workflows run on **Temurin JDK 21** using `v5` actions (`actions/checkout@v5`, `
 │       │   │   ├── ui/           # Components, state-driven nav, PiP, player, screens, theme, ViewModel
 │       │   │   └── util/         # Formatting & description parsing
 │       │   └── res/              # Centered adaptive/monochrome/PNG icons, fonts, backup & extraction XML
-│       └── test/                 # 19 JVM & Robolectric unit test suites
+│       └── test/                 # 20 JVM & Robolectric unit test suites
 ├── gradle/libs.versions.toml     # Version catalog
 └── settings.gradle.kts           # Project name ("Lumen") and JitPack repository
 ```
 
 ## Documentation
 
-- **[ARCHITECTURE.md](ARCHITECTURE.md)**: End-to-end architecture diagrams, dependency wiring, adaptive quality & recovery policies, lifecycle/PiP invariants, SponsorBlock flow, Room v3 schema, downloads concurrency, and full 19-file test inventory.
+- **[ARCHITECTURE.md](ARCHITECTURE.md)**: End-to-end architecture diagrams, dependency wiring, adaptive quality & recovery policies, lifecycle/PiP invariants, SponsorBlock flow, Playlist Organizer transactions, Room v3 schema, downloads concurrency, and full 20-file test inventory.
 - **[GEMINI.md](GEMINI.md)**: Concise context primer for AI coding assistants covering active vs. commented-out dependencies, UX invariants, and build/signing boundaries.

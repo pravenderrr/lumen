@@ -96,11 +96,11 @@ fun PlaylistOrganizerSheet(
     var mode by remember { mutableStateOf(PlaylistOrganizeMode.COPY) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTargetIds by remember { mutableStateOf(setOf<String>()) }
-    var showNewPlaylistInput by remember { mutableStateOf(playlists.none { !it.isDownloaded }) }
+    var showNewPlaylistInput by remember { mutableStateOf(playlists.none { it.isLocal && !it.isDownloaded }) }
     var newPlaylistName by remember { mutableStateOf("") }
 
     val eligiblePlaylists = remember(playlists) {
-        playlists.filter { !it.isDownloaded }
+        playlists.filter { it.isLocal && !it.isDownloaded }
     }
     val showSearch = eligiblePlaylists.size > 5
 
@@ -587,7 +587,7 @@ fun MergePlaylistSheet(
     var selectedTargetId by remember { mutableStateOf<String?>(null) }
 
     val candidates = remember(playlists, sourcePlaylist.id) {
-        playlists.filter { !it.isDownloaded && it.id != sourcePlaylist.id }
+        playlists.filter { it.isLocal && !it.isDownloaded && it.id != sourcePlaylist.id }
     }
     val filtered = remember(candidates, searchQuery) {
         val q = searchQuery.trim().lowercase()

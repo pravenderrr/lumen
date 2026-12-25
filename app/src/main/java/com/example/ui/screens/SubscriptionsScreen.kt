@@ -228,7 +228,7 @@ fun SubscriptionsScreen(
                     start = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
                     end = AppConfig.FEED_HORIZONTAL_PADDING_DP.dp,
                     top = 6.dp,
-                    bottom = bottomContentPadding + if (isMultiSelectMode) 88.dp else 0.dp,
+                    bottom = bottomContentPadding + if (isMultiSelectMode) 128.dp else 12.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(AppConfig.FEED_CARD_GAP_DP.dp),
             ) {
@@ -589,6 +589,7 @@ fun SubscriptionsScreen(
                         isMultiSelectMode = false
                         selectedChannelIds = emptySet()
                     },
+                    bottomClearance = (bottomContentPadding - 24.dp).coerceAtLeast(0.dp),
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }

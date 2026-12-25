@@ -154,6 +154,15 @@ Both `backup_rules.xml` (API < 31) and `data_extraction_rules.xml` (API 31+ `<cl
 - `DownloadsOrganizer` manages user-chosen SAF storage trees via `DocumentFile`.
 - **Storage & Cache Dashboard (`LumenViewModel.refreshStorageUsage`)**: Computes Stream Cache (`StreamCacheProvider.getCacheSpaceBytes`), Image Cache (`cacheDir/lumen_image_cache`, 120 MB cap), and Offline Downloads (`repo.completedDownloads.first()` summing `maxOf(totalBytes, downloadedBytes).coerceAtLeast(0L)`) on `Dispatchers.IO`. One-tap clear buttons clear strictly Stream Cache or Coil 3 memory/disk Image Cache.
 
+## Playlist Organizer & Multi-Select
+
+- **Atomic Room Transactions (`LumenDao`)**: Uses the existing v3 schema (no version bump) via `addItemsToPlaylists` (deduplicates, increments `position`, fills empty `coverThumbnailUrl`), `moveItemsBetweenPlaylists` (copies to targets, removes from source unless `source == target`, compacts `0..n-1`, returns `PlaylistMoveSnapshot`), `restoreMoveSnapshot` (restores removed source items at exact original positions and deletes only newly inserted target copies), `removeDuplicateItemsFromPlaylist` (deduplication/compaction), and `mergePlaylists` (default `deleteSources = false` safe copy).
+- **Reusable Organizer & Merge Sheets (`PlaylistOrganizerSheet.kt`)**:
+  - `PlaylistOrganizerSheet` supports multi-destination selection with a `Copy` (default) / `Move` toggle for local editable source playlists, search filter (> 5 playlists), inline `+ New Playlist` auto-checked creation, and live `"X/Y already in playlist"` overlap badges backed by `playlistMembershipByVideo`.
+  - `MergePlaylistSheet` safely copies unique videos into a target playlist while keeping the source intact.
+  - **Local-Only Destination Invariant**: All three pickers (`PlaylistOrganizerSheet`, `MergePlaylistSheet`, and `MultiPlaylistPickerSheet`) filter eligible destinations strictly to `it.isLocal && !it.isDownloaded`, preventing local mutations of saved remote YouTube playlists or offline download folders.
+- **Clearance-Aware `BatchActionBar` (`OrganizeSheet.kt`)**: Supports horizontal scrolling when `actions.size > 4`, an optional `Select All` / `Deselect All` toggle, and a `bottomClearance: Dp = 0.dp` parameter. `PlaylistDetailScreen`, `LibraryScreen`, and `SubscriptionsScreen` pass `(bottomContentPadding - 24.dp).coerceAtLeast(0.dp)` and add `128.dp` list padding in multi-select mode; when `bottomClearance > 0.dp`, `.padding(bottom = bottomClearance)` replaces `.navigationBarsPadding()` to avoid double-counting system insets while staying cleanly above the bottom nav bar and active `MiniPlayerBar`.
+
 ## Artwork, Theming & Motion
 
 - **Artwork Loading (`LumenArtworkImage.kt`)**: Wraps Coil 3 (`coil3-compose` + `coil3-network-okhttp`) using a canonical shared `memoryCacheKey` across Home, Search, Watch, and Queue so cached thumbnails render instantly. Queue rows disable crossfade (`crossfade = false`).
@@ -177,7 +186,7 @@ Both `backup_rules.xml` (API < 31) and `data_extraction_rules.xml` (API 31+ `<cl
 | `downloads/` | `DownloadsOrganizer`, `LumenDownloadManager`, `LumenDownloadService`, `Mp4MuxerHelper` |
 | `model/` | `Models` & formatters |
 | `playback/` | `AdaptiveQualityPolicy`, `LumenPlaybackService`, `MediaSourceBuilder`, `PlaybackController`, `QueuePreloader`, `QueueRadioCoordinator`, `SidecarSubtitleParser`, `SponsorBlockController`, `StreamCacheProvider`, `WatchHistoryTracker` |
-| `ui/components/` | `BackupSheets`, `CollectionComponents`, `DownloadsOrganizerDialogs`, `GroupSheets`, `LumenArtworkImage`, `LumenChrome`, `OrganizeSheet`, `VideoActionDialogs` |
+| `ui/components/` | `BackupSheets`, `CollectionComponents`, `DownloadsOrganizerDialogs`, `GroupSheets`, `LumenArtworkImage`, `LumenChrome`, `OrganizeSheet`, `PlaylistOrganizerSheet`, `VideoActionDialogs` |
 | `ui/navigation/` | `LumenNavHost`, `PipController` |
 | `ui/player/` | `ChaptersCommentsSheets`, `MiniPlayerBar`, `PlaybackScrubber`, `PlayerControlsOverlay`, `PlayerSurfaceWithGestures`, `QueueDragController`, `QueueSection`, `SubtitleOverlay`, `VideoMetaSection`, `WatchPlayerOverlay` |
 | `ui/screens/` | `DetailScreens`, `GroupsScreen`, `HomeScreen`, `LibraryScreen`, `SearchScreen`, `SettingsScreen`, `SubscriptionsScreen` |
@@ -187,7 +196,7 @@ Both `backup_rules.xml` (API < 31) and `data_extraction_rules.xml` (API 31+ `<cl
 
 ## Test Suite Overview (`app/src/test/`)
 
-Run all **19** local JVM and Robolectric test files with `./gradlew :app:testDebugUnitTest`:
+Run all **20** local JVM and Robolectric test files with `./gradlew :app:testDebugUnitTest`:
 
 - **Playback, Adaptive Quality, PiP & SponsorBlock (7)**:
   - `playback/AdaptiveQualityPolicyTest.kt`
@@ -197,6 +206,8 @@ Run all **19** local JVM and Robolectric test files with `./gradlew :app:testDeb
   - `AudioTrackSelectorTest.kt`
   - `ResolutionTierTest.kt`
   - `SidecarSubtitleParserTest.kt`
+- **Database & Playlist Organizer (1)**:
+  - `data/PlaylistOrganizerDaoTest.kt`
 - **Domain, Filtering & Formatting (6)**:
   - `domain/ResumePositionAndChunkTest.kt`
   - `ArtworkUrlResolverTest.kt`

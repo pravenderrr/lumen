@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.SortOption
 import com.example.model.SortPreference
@@ -396,6 +397,7 @@ fun BatchActionBar(
     modifier: Modifier = Modifier,
     allSelected: Boolean = false,
     onToggleSelectAll: (() -> Unit)? = null,
+    bottomClearance: Dp = 0.dp,
 ) {
     val extras = LocalLumenExtras.current
     val useHorizontalScroll = actions.size > 4
@@ -418,7 +420,10 @@ fun BatchActionBar(
             shadowElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .let { base ->
+                    if (bottomClearance > 0.dp) base.padding(bottom = bottomClearance)
+                    else base.navigationBarsPadding()
+                }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(

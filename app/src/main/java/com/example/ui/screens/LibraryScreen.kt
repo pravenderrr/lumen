@@ -537,7 +537,7 @@ fun LibraryScreen(
                     start = horizontalPad,
                     end = horizontalPad,
                     top = 6.dp,
-                    bottom = bottomContentPadding + if (isMultiSelectMode) 88.dp else 12.dp,
+                    bottom = bottomContentPadding + if (isMultiSelectMode) 128.dp else 12.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(if (viewMode == CollectionViewMode.GRID) AppConfig.GRID_GUTTER_DP.dp else 8.dp),
             ) {
@@ -1308,6 +1308,7 @@ fun LibraryScreen(
                     isMultiSelectMode = false
                     selectedIds = emptySet()
                 },
+                bottomClearance = (bottomContentPadding - 24.dp).coerceAtLeast(0.dp),
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
