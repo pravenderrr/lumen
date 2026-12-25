@@ -20,6 +20,7 @@ import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -134,7 +135,7 @@ class LumenRepository(private val dao: LumenDao) {
 
     val playlistMembershipByVideo: Flow<Map<String, Set<String>>> = dao.observeAllPlaylistItems().map { all ->
         all.groupBy({ it.videoId }, { it.playlistId }).mapValues { it.value.toSet() }
-    }
+    }.flowOn(Dispatchers.Default)
 
     val playlists: Flow<List<PlaylistItem>> = combine(
         dao.observePlaylists(),
@@ -157,7 +158,7 @@ class LumenRepository(private val dao: LumenDao) {
                 updatedAtMs = entity.updatedAt,
             )
         }
-    }
+    }.flowOn(Dispatchers.Default)
 
     val downloads: Flow<List<DownloadEntity>> = dao.observeDownloads()
     val completedDownloads: Flow<List<DownloadEntity>> = dao.observeCompletedDownloads()
@@ -192,7 +193,7 @@ class LumenRepository(private val dao: LumenDao) {
         }
 
     suspend fun toggleSubscription(channel: ChannelItem): Boolean = withContext(Dispatchers.IO) {
-        val current = dao.getAllSubscriptions().any { it.channelId == channel.id }
+        val current = dao.isSubscribed(channel.id)
         if (current) {
             dao.deleteSubscription(channel.id)
             dao.deleteFeedItemsForChannel(channel.id)
@@ -236,7 +237,18 @@ class LumenRepository(private val dao: LumenDao) {
     }
 
     suspend fun saveChannelFeed(items: List<CachedFeedItemEntity>) = withContext(Dispatchers.IO) {
-        if (items.isNotEmpty()) dao.upsertFeedItems(items)
+        if (items.isNotEmpty()) {
+            dao.upsertFeedItems(items)
+            pruneSubscriptionFeedCache()
+        }
+    }
+
+    suspend fun pruneSubscriptionFeedCache(
+        maxRows: Int = 500,
+        retentionMs: Long = 30L * 24L * 60L * 60L * 1000L,
+    ) = withContext(Dispatchers.IO) {
+        val minFetchedAtMs = (System.currentTimeMillis() - retentionMs).coerceAtLeast(0L)
+        dao.pruneSubscriptionFeedCache(maxRows = maxRows, minFetchedAtMs = minFetchedAtMs)
     }
 
     /**

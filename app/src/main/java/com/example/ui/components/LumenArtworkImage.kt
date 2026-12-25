@@ -36,7 +36,7 @@ fun LumenArtworkImage(
     val context = LocalContext.current
     val candidates = remember(url, videoId, localPath) {
         buildList {
-            if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            if (!localPath.isNullOrBlank()) {
                 add(File(localPath))
             }
             if (videoId.isNotBlank()) {

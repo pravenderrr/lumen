@@ -83,6 +83,8 @@ import com.example.model.ThemeMode
 import com.example.ui.components.ExportBackupDialog
 import com.example.ui.theme.LocalLumenExtras
 
+private val TRENDING_REGION_CODES = listOf("US", "GB", "CA", "AU", "IN", "DE", "JP")
+
 @Composable
 fun SettingsScreen(
     prefs: AppPreferences,
@@ -225,7 +227,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Text("Trending Region", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("US", "GB", "CA", "AU", "IN", "DE", "JP")) { code ->
+                        items(TRENDING_REGION_CODES, key = { it }) { code ->
                             FilterChip(
                                 selected = prefs.countryCode == code,
                                 onClick = { onCountryChange(code) },
@@ -240,7 +242,7 @@ fun SettingsScreen(
                 SettingsSectionCard(title = "Streaming Quality & Codec") {
                     Text("Wi-Fi Default", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.STREAMING_QUALITY_OPTIONS) { q ->
+                        items(AppConfig.STREAMING_QUALITY_OPTIONS, key = { it }) { q ->
                             FilterChip(
                                 selected = prefs.wifiQualityLabel == q,
                                 onClick = { onWifiQualityChange(q) },
@@ -251,7 +253,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Mobile Data Default", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.MOBILE_QUALITY_OPTIONS) { q ->
+                        items(AppConfig.MOBILE_QUALITY_OPTIONS, key = { it }) { q ->
                             FilterChip(
                                 selected = prefs.mobileQualityLabel == q,
                                 onClick = { onMobileQualityChange(q) },
@@ -278,7 +280,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Text("Preferred Video Codec", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.PREFERRED_CODEC_OPTIONS) { codec ->
+                        items(AppConfig.PREFERRED_CODEC_OPTIONS, key = { it }) { codec ->
                             FilterChip(
                                 selected = prefs.preferredCodec == codec,
                                 onClick = { onPreferredCodecChange(codec) },
@@ -303,7 +305,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(DefaultAudioMode.entries) { mode ->
+                        items(DefaultAudioMode.entries, key = { it.name }) { mode ->
                             FilterChip(
                                 selected = prefs.defaultAudioMode == mode,
                                 onClick = { onDefaultAudioModeChange(mode) },
@@ -319,7 +321,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Text("Default Playback Speed", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.PLAYBACK_SPEED_OPTIONS) { speed ->
+                        items(AppConfig.PLAYBACK_SPEED_OPTIONS, key = { it }) { speed ->
                             FilterChip(
                                 selected = prefs.defaultPlaybackSpeed == speed,
                                 onClick = { onDefaultPlaybackSpeedChange(speed) },
@@ -330,7 +332,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Long-Press Boost Speed", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.LONG_PRESS_BOOST_SPEED_OPTIONS) { speed ->
+                        items(AppConfig.LONG_PRESS_BOOST_SPEED_OPTIONS, key = { it }) { speed ->
                             FilterChip(
                                 selected = prefs.longPressBoostSpeed == speed,
                                 onClick = { onLongPressBoostSpeedChange(speed) },
@@ -341,7 +343,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Default Captions", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(DefaultCaptionsMode.entries) { mode ->
+                        items(DefaultCaptionsMode.entries, key = { it.name }) { mode ->
                             FilterChip(
                                 selected = prefs.defaultCaptionsMode == mode,
                                 onClick = { onDefaultCaptionsModeChange(mode) },
@@ -352,7 +354,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Caption Text Size", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(CaptionTextSize.entries) { size ->
+                        items(CaptionTextSize.entries, key = { it.name }) { size ->
                             FilterChip(
                                 selected = prefs.captionTextSize == size,
                                 onClick = { onCaptionTextSizeChange(size) },
@@ -363,7 +365,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Double-Tap Seek Duration", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.DOUBLE_TAP_SEEK_OPTIONS) { sec ->
+                        items(AppConfig.DOUBLE_TAP_SEEK_OPTIONS, key = { it }) { sec ->
                             FilterChip(
                                 selected = prefs.doubleTapSeekSeconds == sec,
                                 onClick = { onDoubleTapSeekSecondsChange(sec) },
@@ -374,7 +376,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Default Fullscreen Resize Mode", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(FullscreenResizeMode.entries) { mode ->
+                        items(FullscreenResizeMode.entries, key = { it.name }) { mode ->
                             FilterChip(
                                 selected = prefs.defaultFullscreenResizeMode == mode,
                                 onClick = { onDefaultFullscreenResizeModeChange(mode) },
@@ -466,7 +468,7 @@ fun SettingsScreen(
                     if (prefs.sponsorBlockEnabled) {
                         Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(AppConfig.ALL_SPONSORBLOCK_CATEGORIES) { cat ->
+                            items(AppConfig.ALL_SPONSORBLOCK_CATEGORIES, key = { it }) { cat ->
                                 val selected = cat in prefs.sponsorBlockCategories
                                 FilterChip(
                                     selected = selected,
@@ -492,7 +494,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.DOWNLOAD_QUALITY_OPTIONS) { q ->
+                        items(AppConfig.DOWNLOAD_QUALITY_OPTIONS, key = { it }) { q ->
                             FilterChip(
                                 selected = prefs.downloadQualityLabel == q,
                                 onClick = { onDownloadQualityChange(q) },
@@ -503,7 +505,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text("Default Audio Download Quality", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppConfig.AUDIO_DOWNLOAD_QUALITY_OPTIONS) { q ->
+                        items(AppConfig.AUDIO_DOWNLOAD_QUALITY_OPTIONS, key = { it }) { q ->
                             FilterChip(
                                 selected = prefs.defaultAudioDownloadQuality == q,
                                 onClick = { onAudioDownloadQualityChange(q) },

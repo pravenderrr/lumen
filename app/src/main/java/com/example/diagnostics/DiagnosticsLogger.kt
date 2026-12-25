@@ -34,6 +34,9 @@ object DiagnosticsLogger {
     @Volatile
     private var installed = false
 
+    @Volatile
+    private var crashReportModified = false
+
     private val lock = Any()
     private val nonFatalBuffer = ArrayDeque<NonFatalErrorEntry>(AppConfig.DIAGNOSTICS_MAX_NON_FATAL)
 
@@ -48,11 +51,20 @@ object DiagnosticsLogger {
         val file = File(appContext.filesDir, AppConfig.CRASH_LOG_FILE_NAME)
         crashFile = file
 
-        if (file.exists()) {
-            val saved = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
-            if (!saved.isNullOrBlank()) {
-                _lastCrashReport.value = saved
-            }
+        crashReportModified = false
+        Thread(
+            {
+                if (file.exists()) {
+                    val saved = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+                    if (!saved.isNullOrBlank() && !crashReportModified) {
+                        _lastCrashReport.compareAndSet(null, saved)
+                    }
+                }
+            },
+            "lumen-crash-log-loader",
+        ).apply {
+            isDaemon = true
+            start()
         }
 
         if (installed) return
@@ -67,6 +79,7 @@ object DiagnosticsLogger {
                     out.flush()
                     runCatching { out.fd.sync() }
                 }
+                crashReportModified = true
                 _lastCrashReport.value = report
                 Log.e(TAG, "Captured uncaught exception on ${thread.name}", throwable)
             }
@@ -99,6 +112,7 @@ object DiagnosticsLogger {
     }
 
     fun clearCrashReport() {
+        crashReportModified = true
         runCatching {
             crashFile?.takeIf { it.exists() }?.delete()
         }

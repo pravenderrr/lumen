@@ -19,6 +19,9 @@ interface LumenDao {
     @Query("SELECT EXISTS(SELECT 1 FROM subscriptions WHERE channelId = :channelId)")
     fun observeIsSubscribed(channelId: String): Flow<Boolean>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM subscriptions WHERE channelId = :channelId)")
+    suspend fun isSubscribed(channelId: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSubscription(entity: SubscriptionEntity)
 
@@ -155,6 +158,14 @@ interface LumenDao {
 
     @Query("DELETE FROM subscription_feed_cache WHERE channelId = :channelId")
     suspend fun deleteFeedItemsForChannel(channelId: String)
+
+    @Query(
+        "DELETE FROM subscription_feed_cache WHERE videoId NOT IN (" +
+            "SELECT videoId FROM subscription_feed_cache " +
+            "ORDER BY publishedSortKey DESC, fetchedAt DESC LIMIT :maxRows" +
+            ") OR fetchedAt < :minFetchedAtMs",
+    )
+    suspend fun pruneSubscriptionFeedCache(maxRows: Int = 500, minFetchedAtMs: Long = 0L)
 
     // --- Watch History (deduplicated 1 row per videoId) ---
     @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC LIMIT 200")
@@ -378,7 +389,9 @@ interface LumenDao {
 
     @Transaction
     suspend fun restorePlaylistItemAt(item: PlaylistItemEntity) {
-        val current = getPlaylistItems(item.playlistId).toMutableList()
+        val current = getPlaylistItems(item.playlistId)
+            .filterNot { it.videoId == item.videoId }
+            .toMutableList()
         val insertIdx = item.position.coerceIn(0, current.size)
         current.add(insertIdx, item)
         upsertPlaylistItems(current.mapIndexed { idx, entry -> entry.copy(position = idx) })

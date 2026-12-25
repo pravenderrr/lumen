@@ -23,6 +23,7 @@ import com.example.model.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -36,7 +37,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -133,6 +136,9 @@ class LumenDownloadManager(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val videoSemaphore = Semaphore(AppConfig.MAX_CONCURRENT_DOWNLOADS)
+    private val jobMapLock = Any()
+    private val dbStateMutex = Mutex()
+    private val videoGeneration = ConcurrentHashMap<String, AtomicLong>()
     private val activeVideoJobs = ConcurrentHashMap<String, Job>()
     private val activeVideoTitles = ConcurrentHashMap<String, String>()
     private val activeVideoProgress = ConcurrentHashMap<String, Float>()
@@ -203,72 +209,103 @@ class LumenDownloadManager(
                 return@launch
             }
 
+            var startedAny = false
             requests.forEach { req ->
                 val videoId = req.video.id
-                cancelledIds.remove(videoId)
-                // Avoid duplicating an already-running job for the exact same videoId
-                activeVideoJobs[videoId]?.takeIf { it.isActive }?.let { return@forEach }
-
                 val folderName = req.playlistName?.let { FormatUtils.sanitizeFileName(it, 60) }
-                repository.upsertDownload(
-                    DownloadEntity(
-                        videoId = videoId,
-                        url = req.video.url,
-                        title = req.video.title,
-                        channelName = req.video.channelName,
-                        channelId = req.video.channelId,
-                        durationSeconds = req.video.durationSeconds,
-                        thumbnailUrl = req.video.thumbnailUrl,
-                        playlistId = req.playlistId,
-                        playlistName = req.playlistName,
-                        subfolderName = folderName,
-                        qualityLabel = req.requestedQualityLabel.uppercase(),
-                        isAudioOnly = req.requestedQualityLabel == "Audio Only",
-                        status = DownloadStatus.QUEUED.name,
-                    ),
-                )
+                var launchedJob: Job? = null
+                var myGeneration = 0L
 
-                activeVideoTitles[videoId] = req.video.title
-                activeVideoProgress[videoId] = 0f
+                synchronized(jobMapLock) {
+                    if (activeVideoJobs[videoId]?.isActive == true) {
+                        return@forEach
+                    }
+                    cancelledIds.remove(videoId)
+                    myGeneration = videoGeneration.getOrPut(videoId) { AtomicLong(0L) }.incrementAndGet()
+                    activeVideoTitles[videoId] = req.video.title
+                    activeVideoProgress[videoId] = 0f
 
-                val job = scope.launch {
-                    try {
-                        videoSemaphore.withPermit {
-                            if (videoId in cancelledIds) return@withPermit
-                            processDownload(req)
-                        }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        if (videoId !in cancelledIds) {
-                            DiagnosticsLogger.recordNonFatal("DownloadManager", "Download failed for $videoId", t)
-                            withContext(NonCancellable) {
-                                repository.updateDownloadProgress(
-                                    videoId = videoId,
-                                    status = DownloadStatus.FAILED.name,
-                                    progress = 0f,
-                                    downloaded = 0L,
-                                    total = 0L,
-                                    quality = req.requestedQualityLabel.uppercase(),
-                                    error = t.localizedMessage ?: "Download failed",
+                    val job = scope.launch(start = CoroutineStart.LAZY) {
+                        val currentJob = coroutineContext[Job]
+                        try {
+                            val shouldRun = dbStateMutex.withLock {
+                                val currentGen = videoGeneration[videoId]?.get() ?: 0L
+                                if (currentGen != myGeneration || videoId in cancelledIds) {
+                                    return@withLock false
+                                }
+                                repository.upsertDownload(
+                                    DownloadEntity(
+                                        videoId = videoId,
+                                        url = req.video.url,
+                                        title = req.video.title,
+                                        channelName = req.video.channelName,
+                                        channelId = req.video.channelId,
+                                        durationSeconds = req.video.durationSeconds,
+                                        thumbnailUrl = req.video.thumbnailUrl,
+                                        playlistId = req.playlistId,
+                                        playlistName = req.playlistName,
+                                        subfolderName = folderName,
+                                        qualityLabel = req.requestedQualityLabel.uppercase(),
+                                        isAudioOnly = req.requestedQualityLabel == "Audio Only",
+                                        status = DownloadStatus.QUEUED.name,
+                                    ),
                                 )
+                                true
+                            }
+                            if (!shouldRun) return@launch
+
+                            videoSemaphore.withPermit {
+                                if (videoId in cancelledIds || videoGeneration[videoId]?.get() != myGeneration) {
+                                    return@withPermit
+                                }
+                                processDownload(req)
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            if (videoId !in cancelledIds && videoGeneration[videoId]?.get() == myGeneration) {
+                                DiagnosticsLogger.recordNonFatal("DownloadManager", "Download failed for $videoId", t)
+                                withContext(NonCancellable) {
+                                    dbStateMutex.withLock {
+                                        if (videoId !in cancelledIds && videoGeneration[videoId]?.get() == myGeneration) {
+                                            repository.updateDownloadProgress(
+                                                videoId = videoId,
+                                                status = DownloadStatus.FAILED.name,
+                                                progress = 0f,
+                                                downloaded = 0L,
+                                                total = 0L,
+                                                quality = req.requestedQualityLabel.uppercase(),
+                                                error = t.localizedMessage ?: "Download failed",
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } finally {
+                            val removedSelf = if (currentJob != null) {
+                                activeVideoJobs.remove(videoId, currentJob)
+                            } else {
+                                false
+                            }
+                            if (removedSelf) {
+                                activeVideoTitles.remove(videoId)
+                                activeVideoProgress.remove(videoId)
+                                activeTransfersMap.remove(videoId)
+                            }
+                            publishAggregateProgress(force = true)
+                            if (activeVideoJobs.isEmpty()) {
+                                stopDownloadService()
                             }
                         }
-                    } finally {
-                        activeVideoJobs.remove(videoId)
-                        activeVideoTitles.remove(videoId)
-                        activeVideoProgress.remove(videoId)
-                        activeTransfersMap.remove(videoId)
-                        publishAggregateProgress(force = true)
-                        if (activeVideoJobs.isEmpty()) {
-                            stopDownloadService()
-                        }
                     }
+                    activeVideoJobs[videoId] = job
+                    launchedJob = job
                 }
-                activeVideoJobs[videoId] = job
+                launchedJob?.start()
+                if (launchedJob != null) startedAny = true
             }
 
-            if (activeVideoJobs.isNotEmpty()) {
+            if (startedAny || activeVideoJobs.isNotEmpty()) {
                 startDownloadService()
                 publishAggregateProgress(force = true)
             }
@@ -276,25 +313,38 @@ class LumenDownloadManager(
     }
 
     fun cancelDownload(videoId: String) {
-        cancelledIds.add(videoId)
-        activeVideoJobs.remove(videoId)?.cancel()
-        activeVideoTitles.remove(videoId)
-        activeVideoProgress.remove(videoId)
-        activeTransfersMap.remove(videoId)
+        val cancelGeneration: Long
+        val jobToCancel: Job?
+        synchronized(jobMapLock) {
+            cancelledIds.add(videoId)
+            cancelGeneration = videoGeneration.getOrPut(videoId) { AtomicLong(0L) }.incrementAndGet()
+            jobToCancel = activeVideoJobs.remove(videoId)
+            activeVideoTitles.remove(videoId)
+            activeVideoProgress.remove(videoId)
+            activeTransfersMap.remove(videoId)
+        }
+        jobToCancel?.cancel()
         publishAggregateProgress(force = true)
         if (activeVideoJobs.isEmpty()) {
             stopDownloadService()
         }
         scope.launch {
-            repository.updateDownloadProgress(
-                videoId = videoId,
-                status = DownloadStatus.CANCELLED.name,
-                progress = 0f,
-                downloaded = 0L,
-                total = 0L,
-                quality = "",
-                error = "Cancelled",
-            )
+            dbStateMutex.withLock {
+                val latestGen = videoGeneration[videoId]?.get() ?: 0L
+                val stillCancelled = videoId in cancelledIds &&
+                    latestGen == cancelGeneration &&
+                    activeVideoJobs[videoId]?.isActive != true
+                if (!stillCancelled) return@withLock
+                repository.updateDownloadProgress(
+                    videoId = videoId,
+                    status = DownloadStatus.CANCELLED.name,
+                    progress = 0f,
+                    downloaded = 0L,
+                    total = 0L,
+                    quality = "",
+                    error = "Cancelled",
+                )
+            }
         }
     }
 
@@ -1101,6 +1151,7 @@ class LumenDownloadManager(
         require(expectedBytes > 0L) { "Source media file is empty" }
 
         if (!treeUriString.isNullOrBlank()) {
+            var createdSafUri: Uri? = null
             val safResult = runCatching {
                 val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUriString))
                     ?: error("SAF folder unavailable")
@@ -1115,12 +1166,14 @@ class LumenDownloadManager(
                 val created = targetDir.createFile("application/octet-stream", fileName)
                     ?: error("Could not create SAF file")
                 var finalUri = created.uri
+                createdSafUri = finalUri
                 // Capture new URI returned by DocumentsContract.renameDocument so DB never stores stale URIs
                 if (created.name != fileName) {
                     runCatching {
                         DocumentsContract.renameDocument(context.contentResolver, created.uri, fileName)
                     }.getOrNull()?.let { renamed ->
                         finalUri = renamed
+                        createdSafUri = renamed
                     }
                 }
                 context.contentResolver.openOutputStream(finalUri)?.use { out: OutputStream ->
@@ -1136,6 +1189,11 @@ class LumenDownloadManager(
                 finalUri.toString() to treeUriString
             }
             if (safResult.isSuccess) return safResult.getOrThrow()
+            createdSafUri?.let { orphanUri ->
+                runCatching {
+                    DocumentFile.fromSingleUri(context, orphanUri)?.delete()
+                }
+            }
             DiagnosticsLogger.recordNonFatal(
                 tag = "DownloadManager",
                 message = "SAF write failed; falling back to app storage",

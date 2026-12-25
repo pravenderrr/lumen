@@ -36,6 +36,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -141,9 +143,12 @@ class LumenPlaybackService : MediaSessionService() {
 
         // Two-way sync Favorite button icon in Android 13+ notification shade
         serviceScope.launch {
-            appContainer.playbackController.uiState.collect { state ->
-                updateCustomButtons(state.isActiveVideoLiked)
-            }
+            appContainer.playbackController.uiState
+                .map { it.isActiveVideoLiked }
+                .distinctUntilChanged()
+                .collect { isLiked ->
+                    updateCustomButtons(isLiked)
+                }
         }
 
         player.addListener(object : Player.Listener {

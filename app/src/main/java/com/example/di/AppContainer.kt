@@ -20,7 +20,7 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val okHttpClient: OkHttpClient = OkHttpDownloader.buildDefaultClient()
-    val streamingOkHttpClient: OkHttpClient = OkHttpDownloader.buildStreamingClient()
+    val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder().build()
     val downloadOkHttpClient: OkHttpClient = OkHttpDownloader.buildDownloadClient()
     val okHttpDownloader: OkHttpDownloader = OkHttpDownloader(okHttpClient)
 

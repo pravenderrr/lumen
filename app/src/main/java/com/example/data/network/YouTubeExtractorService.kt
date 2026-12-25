@@ -92,6 +92,7 @@ data class PlaylistDetailResult(
 class YouTubeExtractorService {
 
     private val ytService get() = ServiceList.YouTube
+    private val kioskLock = Any()
 
     private suspend inline fun <T> safeExtract(crossinline block: () -> T): Result<T> =
         withContext(Dispatchers.IO) {
@@ -99,8 +100,8 @@ class YouTubeExtractorService {
                 Result.success(block())
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (t: Throwable) {
-                Result.failure(t)
+            } catch (e: Exception) {
+                Result.failure(e)
             }
         }
 
@@ -114,45 +115,46 @@ class YouTubeExtractorService {
         includeLive: Boolean = false,
     ): Result<List<VideoItem>> = safeExtract {
         val cc = ContentCountry(countryCode.uppercase(Locale.US).ifBlank { "US" })
-        val kioskList = ytService.kioskList
-        kioskList.forceContentCountry(cc)
-        kioskList.forceLocalization(Localization.DEFAULT)
-
         val preferredIds = if (includeLive) {
             listOf("live", "trending", "trending_music", "trending_gaming")
         } else {
             listOf("trending", "trending_music", "trending_gaming", "trending_movies_and_shows")
         }
-        val availableIds = kioskList.availableKiosks.orEmpty()
+        val extractors = synchronized(kioskLock) {
+            val kioskList = ytService.kioskList
+            kioskList.forceContentCountry(cc)
+            kioskList.forceLocalization(Localization.DEFAULT)
+            val availableIds = kioskList.availableKiosks.orEmpty()
+            preferredIds.mapNotNull { candidateId ->
+                val match = availableIds.firstOrNull { it.equals(candidateId, ignoreCase = true) }
+                    ?: if (includeLive && candidateId == "live") availableIds.firstOrNull { it.contains("live", true) } else null
+                match?.let { id -> runCatching { kioskList.getExtractorById(id, null) }.getOrNull() }
+            }
+        }
         val collected = mutableListOf<VideoItem>()
 
-        for (candidateId in preferredIds) {
-            val match = availableIds.firstOrNull { it.equals(candidateId, ignoreCase = true) }
-                ?: if (includeLive && candidateId == "live") availableIds.firstOrNull { it.contains("live", true) } else null
-            if (match != null) {
-                runCatching {
-                    val extractor = kioskList.getExtractorById(match, null)
-                    extractor.fetchPage()
-                    val info = KioskInfo.getInfo(extractor)
-                    val mapped = info.relatedItems
-                        .filterIsInstance<StreamInfoItem>()
-                        .filter { includeLive || it.isStandardVod() }
-                        .mapNotNull { it.toVideoItemOrNull() }
-                    val filtered = if (includeLive) {
-                        mapped.filter { it.isLive || it.url.contains("/live/", true) }
-                    } else {
-                        VideoContentFilter.filterVideos(mapped, hideShorts = false, excludeLive = true)
-                    }
-                    collected.addAll(filtered)
+        for (extractor in extractors) {
+            runCatching {
+                extractor.fetchPage()
+                val info = KioskInfo.getInfo(extractor)
+                val mapped = info.relatedItems
+                    .filterIsInstance<StreamInfoItem>()
+                    .filter { includeLive || it.isStandardVod() }
+                    .mapNotNull { it.toVideoItemOrNull() }
+                val filtered = if (includeLive) {
+                    mapped.filter { it.isLive || it.url.contains("/live/", true) }
+                } else {
+                    VideoContentFilter.filterVideos(mapped, hideShorts = false, excludeLive = true)
                 }
-                if (collected.size >= 16) break
+                collected.addAll(filtered)
             }
+            if (collected.size >= 16) break
         }
 
         // If YouTube removed/changed the regional trending kiosk, use varied non-live discovery searches
         if (collected.isEmpty() && !includeLive) {
             val fallbackQueries = listOf(
-                "documentary science technology 2025",
+                "documentary science technology",
                 "music video official release",
                 "explained history engineering",
             )
@@ -185,14 +187,16 @@ class YouTubeExtractorService {
         kioskCandidates: List<String>,
     ): Result<List<VideoItem>?> = safeExtract {
         val cc = ContentCountry(countryCode.uppercase(Locale.US).ifBlank { "US" })
-        val kioskList = ytService.kioskList
-        kioskList.forceContentCountry(cc)
-        kioskList.forceLocalization(Localization.DEFAULT)
-        val availableIds = kioskList.availableKiosks.orEmpty()
-        val matched = kioskCandidates.firstNotNullOfOrNull { target ->
-            availableIds.firstOrNull { it.equals(target, ignoreCase = true) }
+        val extractor = synchronized(kioskLock) {
+            val kioskList = ytService.kioskList
+            kioskList.forceContentCountry(cc)
+            kioskList.forceLocalization(Localization.DEFAULT)
+            val availableIds = kioskList.availableKiosks.orEmpty()
+            val matched = kioskCandidates.firstNotNullOfOrNull { target ->
+                availableIds.firstOrNull { it.equals(target, ignoreCase = true) }
+            } ?: return@synchronized null
+            kioskList.getExtractorById(matched, null)
         } ?: return@safeExtract null
-        val extractor = kioskList.getExtractorById(matched, null)
         extractor.fetchPage()
         val info = KioskInfo.getInfo(extractor)
         val mapped = info.relatedItems
@@ -205,12 +209,14 @@ class YouTubeExtractorService {
     suspend fun fetchLiveStreams(countryCode: String): Result<List<VideoItem>> = safeExtract {
         val fromKiosk = runCatching {
             val cc = ContentCountry(countryCode.uppercase(Locale.US).ifBlank { "US" })
-            val kioskList = ytService.kioskList
-            kioskList.forceContentCountry(cc)
-            kioskList.forceLocalization(Localization.DEFAULT)
-            val liveId = kioskList.availableKiosks.orEmpty().firstOrNull { it.contains("live", true) }
-                ?: kioskList.defaultKioskId
-            val extractor = kioskList.getExtractorById(liveId, null)
+            val extractor = synchronized(kioskLock) {
+                val kioskList = ytService.kioskList
+                kioskList.forceContentCountry(cc)
+                kioskList.forceLocalization(Localization.DEFAULT)
+                val liveId = kioskList.availableKiosks.orEmpty().firstOrNull { it.contains("live", true) }
+                    ?: kioskList.defaultKioskId
+                kioskList.getExtractorById(liveId, null)
+            }
             extractor.fetchPage()
             KioskInfo.getInfo(extractor).relatedItems
                 .filterIsInstance<StreamInfoItem>()
@@ -426,15 +432,16 @@ class YouTubeExtractorService {
                 formatName.contains("SRT") || rawMime.contains("subrip") || rawMime.contains("srt") -> "application/x-subrip"
                 else -> "text/vtt"
             }
+            val label = sub.displayLanguageName ?: sub.languageTag ?: "Subtitles"
             SubtitleOption(
-                id = "${sub.languageTag}_${sub.isAutoGenerated}",
-                label = sub.displayLanguageName ?: sub.languageTag ?: "Subtitles",
+                id = "${sub.languageTag}_${sub.isAutoGenerated}_${label.trim().lowercase(Locale.US)}",
+                label = label,
                 languageCode = sub.languageTag ?: "en",
                 url = normalizedUrl,
                 mimeType = normalizedMime,
                 isAutoGenerated = sub.isAutoGenerated,
             )
-        }.distinctBy { "${it.languageCode}_${it.isAutoGenerated}" }
+        }.distinctBy { it.id }
 
         val chapters = info.streamSegments.orEmpty().map { seg ->
             ChapterItem(
@@ -686,7 +693,8 @@ class YouTubeExtractorService {
                 is PlaylistInfoItem -> {
                     playlists.add(
                         PlaylistItem(
-                            id = item.url.substringAfter("list=").substringBefore("&").ifBlank { item.url.hashCode().toString() },
+                            id = item.url.substringAfter("list=").substringBefore("&")
+                                .ifBlank { item.url.hashCode().toUInt().toString(16) },
                             url = item.url.orEmpty(),
                             name = item.name.orEmpty(),
                             uploaderName = item.uploaderName.orEmpty(),
@@ -782,21 +790,24 @@ class YouTubeExtractorService {
             publishedTime = parsedDate.shortDisplay,
             likeCount = likeCount.coerceAtLeast(0),
             isPinned = isPinned,
-            isUploader = isUploaderVerified,
+            isUploader = isChannelOwner,
             replyCount = replyCount.coerceAtLeast(0),
         )
     }
 
     companion object {
+        private val TIMEDTEXT_FMT_REGEX = Regex("([?&])fmt=[^&]*", RegexOption.IGNORE_CASE)
+        private val CHANNEL_UC_REGEX = Regex("/channel/(UC[A-Za-z0-9_-]{18,26})")
+        private val CHANNEL_HANDLE_REGEX = Regex("/(@[A-Za-z0-9._-]+)")
+
         fun isValidHttpStreamUrl(url: String): Boolean {
             return url.isNotBlank() && (url.startsWith("https://") || url.startsWith("http://"))
         }
 
         fun normalizeTimedTextToVtt(url: String): String {
             return runCatching {
-                val regex = Regex("([?&])fmt=[^&]*", RegexOption.IGNORE_CASE)
                 when {
-                    regex.containsMatchIn(url) -> url.replace(regex, "$1fmt=vtt")
+                    TIMEDTEXT_FMT_REGEX.containsMatchIn(url) -> url.replace(TIMEDTEXT_FMT_REGEX, "$1fmt=vtt")
                     url.contains("?") -> "$url&fmt=vtt"
                     else -> "$url?fmt=vtt"
                 }
@@ -805,9 +816,9 @@ class YouTubeExtractorService {
 
         fun extractChannelIdFromUrl(url: String): String {
             if (url.isBlank()) return ""
-            val ucMatch = Regex("/channel/(UC[A-Za-z0-9_-]{18,26})").find(url)
+            val ucMatch = CHANNEL_UC_REGEX.find(url)
             if (ucMatch != null) return ucMatch.groupValues[1]
-            val handleMatch = Regex("/(@[A-Za-z0-9._-]+)").find(url)
+            val handleMatch = CHANNEL_HANDLE_REGEX.find(url)
             if (handleMatch != null) return handleMatch.groupValues[1]
             return url.substringAfterLast("/").substringBefore("?")
         }

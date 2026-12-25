@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -22,7 +23,10 @@ import com.example.model.SortOption
 import com.example.model.SortPreference
 import com.example.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+import java.io.IOException
 
 private val Context.lumenDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumen_prefs")
 
@@ -103,7 +107,11 @@ class PreferencesManager(private val context: Context) {
         val DEFAULT_AUDIO_DOWNLOAD_QUALITY = stringPreferencesKey("default_audio_download_quality")
     }
 
-    val preferences: Flow<AppPreferences> = context.lumenDataStore.data.map { p ->
+    val preferences: Flow<AppPreferences> = context.lumenDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { p ->
         AppPreferences(
             themeMode = p[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: if (AppConfig.DEFAULT_DARK_MODE) ThemeMode.DARK else ThemeMode.LIGHT,
@@ -122,7 +130,7 @@ class PreferencesManager(private val context: Context) {
             skipSilenceEnabled = p[Keys.SKIP_SILENCE] ?: AppConfig.DEFAULT_SKIP_SILENCE,
             loudnessNormEnabled = p[Keys.LOUDNESS_NORM] ?: AppConfig.DEFAULT_LOUDNESS_NORM,
             collectionViewMode = p[Keys.COLLECTION_VIEW_MODE]?.let { runCatching { CollectionViewMode.valueOf(it) }.getOrNull() }
-                ?: CollectionViewMode.GRID,
+                ?: if (AppConfig.DEFAULT_GRID_VIEW) CollectionViewMode.GRID else CollectionViewMode.LIST,
             downloadFolderUri = p[Keys.DOWNLOAD_FOLDER_URI],
             downloadFolderLabel = p[Keys.DOWNLOAD_FOLDER_LABEL] ?: "App Storage (Default)",
             countryCode = p[Keys.COUNTRY_CODE] ?: AppConfig.DEFAULT_COUNTRY_CODE,
@@ -258,14 +266,49 @@ class PreferencesManager(private val context: Context) {
     }
 
     private fun encodeSortMap(map: Map<String, SortPreference>): String {
-        return map.entries.joinToString(";") { (k, v) -> "$k=${v.option.name}:${v.ascending}" }
+        val root = JSONObject()
+        map.forEach { (k, v) ->
+            root.put(
+                k,
+                JSONObject()
+                    .put("option", v.option.name)
+                    .put("ascending", v.ascending),
+            )
+        }
+        return root.toString()
     }
 
     private fun decodeSortMap(raw: String): Map<String, SortPreference> {
-        if (raw.isBlank()) return emptyMap()
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyMap()
+        if (trimmed.startsWith("{")) {
+            val parsedJson = runCatching {
+                val root = JSONObject(trimmed)
+                val out = mutableMapOf<String, SortPreference>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key.isBlank()) continue
+                    val entry = root.optJSONObject(key) ?: continue
+                    val opt = entry.optString("option").let {
+                        runCatching { SortOption.valueOf(it) }.getOrNull()
+                    } ?: continue
+                    val asc = entry.optBoolean("ascending", false)
+                    val pref = SortPreference(opt, asc)
+                    out[key] = if (key == "subs_feed") {
+                        VideoSorter.canonicalSubscriptionSort(pref)
+                    } else {
+                        pref
+                    }
+                }
+                out
+            }.getOrNull()
+            if (parsedJson != null) return parsedJson
+        }
+        // Legacy fallback for previously saved `;`/`=`/`:` encoded strings
         val result = mutableMapOf<String, SortPreference>()
-        raw.split(";").forEach { entry ->
-            val keyVal = entry.split("=")
+        trimmed.split(";").forEach { entry ->
+            val keyVal = entry.split("=", limit = 2)
             if (keyVal.size == 2) {
                 val parts = keyVal[1].split(":")
                 val opt = parts.getOrNull(0)?.let { runCatching { SortOption.valueOf(it) }.getOrNull() }

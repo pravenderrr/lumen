@@ -702,6 +702,10 @@ class LumenViewModel(
                     .filter { sub ->
                         force || sub.avatarUrl.isBlank() || (now - sub.lastRefreshedAt) > AppConfig.CHANNEL_REFRESH_COOLDOWN_MS
                     }
+                    .sortedWith(
+                        compareBy<SubscriptionEntity> { it.avatarUrl.isNotBlank() }
+                            .thenBy { it.lastRefreshedAt },
+                    )
                     .take(maxHydrate)
 
                 val semaphore = Semaphore(AppConfig.SUBSCRIPTION_REFRESH_CONCURRENCY)
@@ -736,9 +740,6 @@ class LumenViewModel(
                                             )
                                         }
                                         repo.saveChannelFeed(feedEntities)
-                                    }
-                                    .onFailure {
-                                        repo.markSubscriptionRefreshed(sub.channelId)
                                     }
                             }
                         }

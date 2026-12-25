@@ -114,24 +114,42 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
         val data = intent?.data ?: return
+        val host = data.host?.lowercase().orEmpty()
+        val isYouTubeHost = host == "youtu.be" ||
+            host == "youtube.com" ||
+            host.endsWith(".youtube.com")
+        if (!isYouTubeHost) return
+
         val url = data.toString()
-        if (url.contains("youtube.com") || url.contains("youtu.be")) {
-            val vid = FormatUtils.extractVideoId(url)
-            viewModel.playbackController.playSingleVideo(
-                VideoItem(
-                    id = vid,
-                    url = url,
-                    title = "Loading video…",
-                    channelName = "YouTube",
-                ),
-                openExpanded = true,
-            )
+        val path = data.path.orEmpty()
+        val isPlayableVideoPath = when {
+            host == "youtu.be" -> path.trim('/').matches(VIDEO_ID_REGEX)
+            path.startsWith("/watch") -> data.getQueryParameter("v")?.matches(VIDEO_ID_REGEX) == true
+            path.startsWith("/shorts/") -> path.removePrefix("/shorts/").substringBefore('/').matches(VIDEO_ID_REGEX)
+            path.startsWith("/live/") -> path.removePrefix("/live/").substringBefore('/').matches(VIDEO_ID_REGEX)
+            path.startsWith("/embed/") -> path.removePrefix("/embed/").substringBefore('/').matches(VIDEO_ID_REGEX)
+            else -> false
         }
+        if (!isPlayableVideoPath) return
+
+        val vid = FormatUtils.extractVideoId(url)
+        if (!vid.matches(VIDEO_ID_REGEX)) return
+
+        viewModel.playbackController.playSingleVideo(
+            VideoItem(
+                id = vid,
+                url = url,
+                title = "Loading video…",
+                channelName = "YouTube",
+            ),
+            openExpanded = true,
+        )
     }
 
     override fun onPictureInPictureModeChanged(
@@ -165,5 +183,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pipController.unregister()
         super.onDestroy()
+    }
+
+    companion object {
+        private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
     }
 }

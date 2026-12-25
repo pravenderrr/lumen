@@ -20,7 +20,10 @@ class OkHttpDownloader(
         val headers = request.headers()
         val dataToSend = request.dataToSend()
 
-        val requestBody = dataToSend?.toRequestBody("application/json".toMediaTypeOrNull())
+        val hasContentTypeHeader = headers.keys.any { it.equals("Content-Type", ignoreCase = true) }
+        val requestBody = dataToSend?.toRequestBody(
+            if (hasContentTypeHeader) null else "application/json".toMediaTypeOrNull(),
+        )
         val reqBuilder = okhttp3.Request.Builder()
             .method(
                 httpMethod,

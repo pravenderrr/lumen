@@ -440,6 +440,7 @@ class PlaybackController(
             player?.removeListener(playerListener)
             player = null
             trackSelector = null
+            mediaControllerFuture?.let { MediaController.releaseFuture(it) }
             mediaControllerFuture = null
             releaseLoudnessEnhancer()
         }
@@ -458,7 +459,7 @@ class PlaybackController(
         if (sessionId <= 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
-                setTargetGain(650) // +6.5 dB subtle normalization
+                setTargetGain(250) // +2.5 dB gentle normalization to avoid clipping
                 enabled = true
             }
         }.onFailure {
