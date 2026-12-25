@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -246,7 +249,7 @@ fun MultiPlaylistPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -304,32 +307,40 @@ fun MultiPlaylistPickerSheet(
 
             if (localPlaylists.isNotEmpty()) {
                 HorizontalDivider(color = extras.glassHairline)
-                localPlaylists.forEach { pl ->
-                    val isMember = pl.id in containingPlaylistIds
-                    Surface(
-                        onClick = { onToggleMembership(pl, !isMember) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isMember) extras.crimsonSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(0.5.dp, extras.glassHairline),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(localPlaylists, key = { it.id }) { pl ->
+                        val isMember = pl.id in containingPlaylistIds
+                        Surface(
+                            onClick = { onToggleMembership(pl, !isMember) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isMember) extras.crimsonSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(0.5.dp, extras.glassHairline),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         ) {
-                            Icon(
-                                imageVector = if (isMember) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = if (isMember) "In playlist" else "Not in playlist",
-                                tint = if (isMember) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(pl.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                Text(
-                                    text = "${pl.videoCount} videos",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isMember) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = if (isMember) "In playlist" else "Not in playlist",
+                                    tint = if (isMember) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pl.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text(
+                                        text = "${pl.videoCount} videos",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

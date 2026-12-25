@@ -110,7 +110,6 @@ import com.example.ui.components.LumenShortCard
 import com.example.ui.components.LumenVideoCard
 import com.example.ui.components.LumenVideoGridItem
 import com.example.ui.components.MoveToPlaylistSubfolderDialog
-import com.example.ui.components.MultiPlaylistPickerSheet
 import com.example.ui.components.MultiSelectTopBar
 import com.example.ui.components.OrganizeBottomSheet
 import com.example.ui.components.OrganizeButton
@@ -752,6 +751,10 @@ fun PlaylistDetailScreen(
             it.title.lowercase().contains(qLower) || it.channelName.lowercase().contains(qLower)
         }
     }
+    val visibleSelectedIds = remember(visibleVideos, selectedIds) {
+        visibleVideos.mapNotNull { if (it.id in selectedIds) it.id else null }.toSet()
+    }
+    val allVisibleSelected = visibleVideos.isNotEmpty() && visibleSelectedIds.size == visibleVideos.size
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -774,11 +777,12 @@ fun PlaylistDetailScreen(
         Column(modifier = Modifier.fillMaxSize().widthIn(max = 720.dp)) {
             if (isMultiSelectMode) {
                 MultiSelectTopBar(
-                    selectedCount = selectedIds.size,
-                    allSelected = visibleVideos.isNotEmpty() && selectedIds.size == visibleVideos.size,
+                    selectedCount = visibleSelectedIds.size,
+                    allSelected = allVisibleSelected,
                     onToggleSelectAll = {
-                        selectedIds = if (selectedIds.size == visibleVideos.size) emptySet()
-                        else visibleVideos.map { it.id }.toSet()
+                        val visibleIds = visibleVideos.map { it.id }.toSet()
+                        selectedIds = if (allVisibleSelected) selectedIds - visibleIds
+                        else selectedIds + visibleIds
                     },
                     onDone = {
                         isMultiSelectMode = false
@@ -1191,18 +1195,19 @@ fun PlaylistDetailScreen(
         }
 
         if (isMultiSelectMode) {
-            val selectedVideos = visibleVideos.filter { it.id in selectedIds }
-            val allVisibleSelected = visibleVideos.isNotEmpty() && selectedIds.size == visibleVideos.size
+            val selectedVideos = visibleVideos.filter { it.id in visibleSelectedIds }
+            val isLocalEditablePlaylist = pl != null && pl.isLocal && !pl.isDownloaded
             BatchActionBar(
-                selectedCount = selectedIds.size,
+                selectedCount = visibleSelectedIds.size,
                 allSelected = allVisibleSelected,
                 onToggleSelectAll = {
-                    selectedIds = if (allVisibleSelected) emptySet()
-                    else visibleVideos.map { it.id }.toSet()
+                    val visibleIds = visibleVideos.map { it.id }.toSet()
+                    selectedIds = if (allVisibleSelected) selectedIds - visibleIds
+                    else selectedIds + visibleIds
                 },
                 actions = if (pl != null && pl.isDownloaded) {
                     listOf(
-                        BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
+                        BatchAction("Add to Playlist", Icons.Outlined.PlaylistAdd) {
                             playlistPickerTargets = selectedVideos
                         },
                         BatchAction("Folder", Icons.Outlined.DriveFileMove) {
@@ -1216,12 +1221,12 @@ fun PlaylistDetailScreen(
                             selectedIds = emptySet()
                         },
                         BatchAction("Verify", Icons.Outlined.Verified) {
-                            onVerifySelectedDownloads(selectedIds)
+                            onVerifySelectedDownloads(visibleSelectedIds)
                             isMultiSelectMode = false
                             selectedIds = emptySet()
                         },
                         BatchAction("Delete", Icons.Outlined.DeleteOutline, isDestructive = true) {
-                            onBatchDeleteDownloads(selectedIds)
+                            onBatchDeleteDownloads(visibleSelectedIds)
                             isMultiSelectMode = false
                             selectedIds = emptySet()
                         },
@@ -1229,7 +1234,10 @@ fun PlaylistDetailScreen(
                 } else {
                     buildList {
                         add(
-                            BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
+                            BatchAction(
+                                label = if (isLocalEditablePlaylist) "Add / Move" else "Add to Playlist",
+                                icon = Icons.Outlined.PlaylistAdd,
+                            ) {
                                 playlistPickerTargets = selectedVideos
                             },
                         )
@@ -1240,24 +1248,24 @@ fun PlaylistDetailScreen(
                                 selectedIds = emptySet()
                             },
                         )
-                        if (pl != null && pl.isLocal && !pl.isDownloaded) {
+                        if (isLocalEditablePlaylist) {
                             add(
                                 BatchAction("Top", Icons.Rounded.VerticalAlignTop) {
-                                    onBatchMoveToTop(pl.id, selectedIds)
+                                    onBatchMoveToTop(pl.id, visibleSelectedIds)
                                     isMultiSelectMode = false
                                     selectedIds = emptySet()
                                 },
                             )
                             add(
                                 BatchAction("Bottom", Icons.Rounded.VerticalAlignBottom) {
-                                    onBatchMoveToBottom(pl.id, selectedIds)
+                                    onBatchMoveToBottom(pl.id, visibleSelectedIds)
                                     isMultiSelectMode = false
                                     selectedIds = emptySet()
                                 },
                             )
                             add(
                                 BatchAction("Remove", Icons.Outlined.DeleteOutline, isDestructive = true) {
-                                    onBatchRemoveFromPlaylist(pl.id, selectedIds)
+                                    onBatchRemoveFromPlaylist(pl.id, visibleSelectedIds)
                                     isMultiSelectMode = false
                                     selectedIds = emptySet()
                                 },
@@ -1338,12 +1346,12 @@ fun PlaylistDetailScreen(
         MoveToPlaylistSubfolderDialog(
             playlists = playlists,
             onSelectRoot = {
-                onMoveDownloadsToPlaylist(selectedIds, null, null)
+                onMoveDownloadsToPlaylist(visibleSelectedIds, null, null)
                 isMultiSelectMode = false
                 selectedIds = emptySet()
             },
             onSelectPlaylist = { target ->
-                onMoveDownloadsToPlaylist(selectedIds, target.id, target.name)
+                onMoveDownloadsToPlaylist(visibleSelectedIds, target.id, target.name)
                 isMultiSelectMode = false
                 selectedIds = emptySet()
             },

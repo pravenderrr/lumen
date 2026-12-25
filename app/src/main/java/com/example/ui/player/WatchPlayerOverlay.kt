@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -16,11 +19,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,6 +47,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -48,11 +55,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.config.AppConfig
@@ -100,9 +109,34 @@ fun WatchPlayerOverlay(
     val hideAllChromeForPip = isInPipMode || isTransitioningToPip
 
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val extras = LocalLumenExtras.current
     val scope = rememberCoroutineScope()
+
+    val isVerticalVideo = (state.videoWidth > 0 && state.videoHeight > 0 && state.videoHeight > state.videoWidth) ||
+        activeVideo.isShort ||
+        activeVideo.url.contains("/shorts/", ignoreCase = true)
+    val screenWidthDp = configuration.screenWidthDp.dp
+    val maxPortraitPlayerHeight = (configuration.screenHeightDp * 0.56f).dp
+    val targetPortraitHeight = if (isVerticalVideo) {
+        val videoRatio = if (state.videoWidth > 0 && state.videoHeight > 0) {
+            (state.videoWidth.toFloat() / state.videoHeight.toFloat()).coerceIn(0.68f, 1.0f)
+        } else {
+            0.72f
+        }
+        (screenWidthDp / videoRatio).coerceAtMost(maxPortraitPlayerHeight)
+    } else {
+        screenWidthDp / (16f / 9f)
+    }
+    val animatedPortraitHeight by animateDpAsState(
+        targetValue = targetPortraitHeight,
+        animationSpec = spring<Dp>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "portraitPlayerHeight",
+    )
 
     var showControls by remember { mutableStateOf(true) }
     var showQualitySheet by remember { mutableStateOf(false) }
@@ -249,6 +283,14 @@ fun WatchPlayerOverlay(
             .testTag("watch_player_overlay"),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            if (!isFullscreen) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black)
+                        .windowInsetsTopHeight(WindowInsets.statusBars),
+                )
+            }
             PlayerSurfaceWithGestures(
                 videoId = activeVideo.id,
                 isLocked = isMinimized || isDraggingQueueItem,
@@ -319,11 +361,14 @@ fun WatchPlayerOverlay(
                 onResetDragState = resetDragImmediate,
                 modifier = Modifier
                     .then(
-                        if (isFullscreen) Modifier.fillMaxSize()
-                        else Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .aspectRatio(16f / 9f),
+                        if (isFullscreen) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .height(animatedPortraitHeight)
+                                .clipToBounds()
+                        },
                     )
                     .onGloballyPositioned { coords ->
                         if (!isMinimized) {
@@ -436,6 +481,7 @@ fun WatchPlayerOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clipToBounds()
                         .pointerInput(Unit) {
                             val touchSlop = viewConfiguration.touchSlop
                             val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis

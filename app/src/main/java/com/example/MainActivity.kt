@@ -93,10 +93,22 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            LaunchedEffect(playbackState.sheetState) {
+            LaunchedEffect(
+                playbackState.sheetState,
+                playbackState.videoWidth,
+                playbackState.videoHeight,
+                playbackState.activeVideo?.id,
+            ) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 if (playbackState.sheetState == PlayerSheetState.FULLSCREEN) {
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    val isVerticalVideo = (playbackState.videoWidth > 0 && playbackState.videoHeight > 0 && playbackState.videoHeight > playbackState.videoWidth) ||
+                        playbackState.activeVideo?.isShort == true ||
+                        playbackState.activeVideo?.url?.contains("/shorts/", ignoreCase = true) == true
+                    requestedOrientation = if (isVerticalVideo) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())

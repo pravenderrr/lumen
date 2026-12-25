@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,6 +97,7 @@ fun PlaylistOrganizerSheet(
     var mode by remember { mutableStateOf(PlaylistOrganizeMode.COPY) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTargetIds by remember { mutableStateOf(setOf<String>()) }
+    var createdNamesById by remember { mutableStateOf(mapOf<String, String>()) }
     var showNewPlaylistInput by remember { mutableStateOf(playlists.none { it.isLocal && !it.isDownloaded }) }
     var newPlaylistName by remember { mutableStateOf("") }
 
@@ -140,6 +142,7 @@ fun PlaylistOrganizerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -271,6 +274,7 @@ fun PlaylistOrganizerSheet(
                         onClick = {
                             val name = newPlaylistName.trim()
                             onCreatePlaylist(name) { createdId ->
+                                createdNamesById = createdNamesById + (createdId to name)
                                 selectedTargetIds = selectedTargetIds + createdId
                             }
                             newPlaylistName = ""
@@ -339,6 +343,7 @@ fun PlaylistOrganizerSheet(
                             onClick = {
                                 val name = searchQuery.trim()
                                 onCreatePlaylist(name) { createdId ->
+                                    createdNamesById = createdNamesById + (createdId to name)
                                     selectedTargetIds = selectedTargetIds + createdId
                                 }
                                 searchQuery = ""
@@ -352,6 +357,7 @@ fun PlaylistOrganizerSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -492,22 +498,23 @@ fun PlaylistOrganizerSheet(
             }
 
             // Pinned bottom CTA
-            val selectedPlaylists = eligiblePlaylists.filter { it.id in effectiveTargetIds }
+            val resolvedTargetNames = effectiveTargetIds.mapNotNull { id ->
+                eligiblePlaylists.firstOrNull { it.id == id }?.name ?: createdNamesById[id]
+            }
             val actionVerb = if (mode == PlaylistOrganizeMode.MOVE && canMove) "Move" else "Copy"
             val ctaLabel = when (effectiveTargetIds.size) {
                 0 -> "Select a playlist"
-                1 -> "$actionVerb to ${selectedPlaylists.firstOrNull()?.name ?: "1 Playlist"}"
+                1 -> "$actionVerb to ${resolvedTargetNames.firstOrNull() ?: "1 Playlist"}"
                 else -> "$actionVerb to ${effectiveTargetIds.size} Playlists"
             }
 
             Button(
                 enabled = effectiveTargetIds.isNotEmpty(),
                 onClick = {
-                    val names = selectedPlaylists.map { it.name }
                     if (mode == PlaylistOrganizeMode.MOVE && sourcePlaylistId != null && isSourceLocalEditable) {
-                        onConfirmMove(sourcePlaylistId, effectiveTargetIds, names)
+                        onConfirmMove(sourcePlaylistId, effectiveTargetIds, resolvedTargetNames)
                     } else {
-                        onConfirmCopy(effectiveTargetIds, names)
+                        onConfirmCopy(effectiveTargetIds, resolvedTargetNames)
                     }
                     onDismiss()
                 },
@@ -606,6 +613,7 @@ fun MergePlaylistSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -669,6 +677,7 @@ fun MergePlaylistSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

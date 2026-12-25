@@ -1348,10 +1348,10 @@ class LumenViewModel(
         if (targetPlaylistIds.isEmpty() || videos.isEmpty()) return
         viewModelScope.launch {
             val result = repo.addVideosToPlaylists(targetPlaylistIds, videos)
-            val destination = if (targetPlaylistIds.size == 1 && targetNames.size == 1) {
-                targetNames.first()
-            } else {
-                "${targetPlaylistIds.size} playlists"
+            val destination = when {
+                targetPlaylistIds.size == 1 && targetNames.size == 1 -> targetNames.first()
+                targetPlaylistIds.size == 1 -> "1 playlist"
+                else -> "${targetPlaylistIds.size} playlists"
             }
             val videoWord = if (videos.size == 1) "video" else "videos"
             val msg = when {
@@ -1374,10 +1374,10 @@ class LumenViewModel(
         viewModelScope.launch {
             val snapshot = repo.moveVideosBetweenPlaylists(sourcePlaylistId, targetPlaylistIds, videos)
             refreshActivePlaylistIfMatches(sourcePlaylistId)
-            val destination = if (targetPlaylistIds.size == 1 && targetNames.size == 1) {
-                targetNames.first()
-            } else {
-                "${targetPlaylistIds.size} playlists"
+            val destination = when {
+                targetPlaylistIds.size == 1 && targetNames.size == 1 -> targetNames.first()
+                targetPlaylistIds.size == 1 -> "1 playlist"
+                else -> "${targetPlaylistIds.size} playlists"
             }
             val count = if (snapshot.removedSourceItems.isNotEmpty()) snapshot.removedSourceItems.size else videos.size
             val videoWord = if (count == 1) "video" else "videos"
@@ -1389,7 +1389,7 @@ class LumenViewModel(
                     }
                 }
             } else {
-                showToast("Added $count $videoWord to $destination")
+                showToast(if (snapshot.copiedCount == 0) "Already in $destination" else "Added $count $videoWord to $destination")
             }
         }
     }
@@ -1400,39 +1400,6 @@ class LumenViewModel(
         viewModelScope.launch {
             val id = repo.createPlaylist(name = trimmed)
             onCreated(id)
-        }
-    }
-
-    fun createPlaylistAndOrganize(
-        name: String,
-        description: String = "",
-        videos: List<VideoItem> = emptyList(),
-        moveFromPlaylistId: String? = null,
-    ) {
-        val trimmed = name.trim()
-        if (trimmed.isBlank()) return
-        viewModelScope.launch {
-            val cover = videos.firstOrNull()?.thumbnailUrl.orEmpty()
-            val id = repo.createPlaylist(name = trimmed, description = description, coverUrl = cover)
-            if (videos.isNotEmpty()) {
-                if (moveFromPlaylistId != null) {
-                    val snapshot = repo.moveVideosBetweenPlaylists(moveFromPlaylistId, setOf(id), videos)
-                    refreshActivePlaylistIfMatches(moveFromPlaylistId)
-                    val count = if (snapshot.removedSourceItems.isNotEmpty()) snapshot.removedSourceItems.size else videos.size
-                    val videoWord = if (count == 1) "video" else "videos"
-                    postUndoEvent("Moved $count $videoWord to \"$trimmed\"") {
-                        viewModelScope.launch {
-                            repo.restoreMoveSnapshot(snapshot)
-                            refreshActivePlaylistIfMatches(moveFromPlaylistId)
-                        }
-                    }
-                } else {
-                    repo.addVideosToPlaylists(setOf(id), videos)
-                    showToast("Created \"$trimmed\" (${videos.size} videos)")
-                }
-            } else {
-                showToast("Created playlist \"$trimmed\"")
-            }
         }
     }
 
@@ -1452,14 +1419,6 @@ class LumenViewModel(
                 else -> "Merged $added new videos into \"$targetName\" (source kept)"
             }
             showToast(msg)
-        }
-    }
-
-    fun removeDuplicateItemsFromPlaylist(playlistId: String) {
-        viewModelScope.launch {
-            val removed = repo.removeDuplicateItemsFromPlaylist(playlistId)
-            refreshActivePlaylistIfMatches(playlistId)
-            showToast(if (removed > 0) "Removed $removed duplicate items" else "No duplicates found")
         }
     }
 

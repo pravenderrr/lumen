@@ -113,7 +113,6 @@ import com.example.ui.components.LumenPlaylistCard
 import com.example.ui.components.LumenVideoGridItem
 import com.example.ui.components.MergePlaylistSheet
 import com.example.ui.components.MoveToPlaylistSubfolderDialog
-import com.example.ui.components.MultiPlaylistPickerSheet
 import com.example.ui.components.MultiSelectTopBar
 import com.example.ui.components.OrganizeBottomSheet
 import com.example.ui.components.OrganizeButton
@@ -344,6 +343,10 @@ fun LibraryScreen(
         LibrarySubView.DOWNLOADS -> singleDownloadVideos
         LibrarySubView.ROOT -> emptyList()
     }
+    val visibleSelectedIds = remember(activeCollectionVideos, selectedIds) {
+        activeCollectionVideos.mapNotNull { if (it.id in selectedIds) it.id else null }.toSet()
+    }
+    val allActiveSelected = activeCollectionVideos.isNotEmpty() && visibleSelectedIds.size == activeCollectionVideos.size
 
     val currentSortKeyAndPref = when (subView) {
         LibrarySubView.ROOT -> "library_playlists" to playlistSort
@@ -368,11 +371,12 @@ fun LibraryScreen(
         Column(modifier = Modifier.fillMaxSize().widthIn(max = 760.dp)) {
             if (isMultiSelectMode) {
                 MultiSelectTopBar(
-                    selectedCount = selectedIds.size,
-                    allSelected = activeCollectionVideos.isNotEmpty() && selectedIds.size == activeCollectionVideos.size,
+                    selectedCount = visibleSelectedIds.size,
+                    allSelected = allActiveSelected,
                     onToggleSelectAll = {
-                        selectedIds = if (selectedIds.size == activeCollectionVideos.size) emptySet()
-                        else activeCollectionVideos.map { it.id }.toSet()
+                        val visibleIds = activeCollectionVideos.map { it.id }.toSet()
+                        selectedIds = if (allActiveSelected) selectedIds - visibleIds
+                        else selectedIds + visibleIds
                     },
                     onDone = {
                         isMultiSelectMode = false
@@ -1230,18 +1234,18 @@ fun LibraryScreen(
         }
 
         if (isMultiSelectMode && subView != LibrarySubView.ROOT) {
-            val pickedVideos = activeCollectionVideos.filter { it.id in selectedIds }
-            val allActiveSelected = activeCollectionVideos.isNotEmpty() && selectedIds.size == activeCollectionVideos.size
+            val pickedVideos = activeCollectionVideos.filter { it.id in visibleSelectedIds }
             BatchActionBar(
-                selectedCount = selectedIds.size,
+                selectedCount = visibleSelectedIds.size,
                 allSelected = allActiveSelected,
                 onToggleSelectAll = {
-                    selectedIds = if (allActiveSelected) emptySet()
-                    else activeCollectionVideos.map { it.id }.toSet()
+                    val visibleIds = activeCollectionVideos.map { it.id }.toSet()
+                    selectedIds = if (allActiveSelected) selectedIds - visibleIds
+                    else selectedIds + visibleIds
                 },
                 actions = if (subView == LibrarySubView.DOWNLOADS) {
                     listOf(
-                        BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
+                        BatchAction("Add to Playlist", Icons.Outlined.PlaylistAdd) {
                             playlistPickerTargets = pickedVideos
                         },
                         BatchAction("Folder", Icons.Outlined.DriveFileMove) {
@@ -1255,12 +1259,12 @@ fun LibraryScreen(
                             selectedIds = emptySet()
                         },
                         BatchAction("Verify", Icons.Outlined.Verified) {
-                            onVerifySelectedDownloads(selectedIds)
+                            onVerifySelectedDownloads(visibleSelectedIds)
                             isMultiSelectMode = false
                             selectedIds = emptySet()
                         },
                         BatchAction("Delete", Icons.Outlined.DeleteOutline, isDestructive = true) {
-                            onBatchDeleteDownloads(selectedIds)
+                            onBatchDeleteDownloads(visibleSelectedIds)
                             isMultiSelectMode = false
                             selectedIds = emptySet()
                         },
@@ -1268,7 +1272,7 @@ fun LibraryScreen(
                 } else {
                     buildList {
                         add(
-                            BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
+                            BatchAction("Add to Playlist", Icons.Outlined.PlaylistAdd) {
                                 playlistPickerTargets = pickedVideos
                             },
                         )
@@ -1293,9 +1297,9 @@ fun LibraryScreen(
                         add(
                             BatchAction("Remove", Icons.Outlined.DeleteOutline, isDestructive = true) {
                                 when (subView) {
-                                    LibrarySubView.WATCH_LATER -> onBatchRemoveWatchLater(selectedIds)
-                                    LibrarySubView.LIKED -> onBatchRemoveLiked(selectedIds)
-                                    LibrarySubView.HISTORY -> selectedIds.forEach(onDeleteHistoryItem)
+                                    LibrarySubView.WATCH_LATER -> onBatchRemoveWatchLater(visibleSelectedIds)
+                                    LibrarySubView.LIKED -> onBatchRemoveLiked(visibleSelectedIds)
+                                    LibrarySubView.HISTORY -> visibleSelectedIds.forEach(onDeleteHistoryItem)
                                     LibrarySubView.DOWNLOADS, LibrarySubView.ROOT -> Unit
                                 }
                                 isMultiSelectMode = false
@@ -1384,12 +1388,12 @@ fun LibraryScreen(
         MoveToPlaylistSubfolderDialog(
             playlists = playlists,
             onSelectRoot = {
-                onMoveDownloadsToPlaylist(selectedIds, null, null)
+                onMoveDownloadsToPlaylist(visibleSelectedIds, null, null)
                 isMultiSelectMode = false
                 selectedIds = emptySet()
             },
             onSelectPlaylist = { pl ->
-                onMoveDownloadsToPlaylist(selectedIds, pl.id, pl.name)
+                onMoveDownloadsToPlaylist(visibleSelectedIds, pl.id, pl.name)
                 isMultiSelectMode = false
                 selectedIds = emptySet()
             },
