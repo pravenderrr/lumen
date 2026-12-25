@@ -1826,9 +1826,8 @@ class LumenViewModel(
             val sBytes = runCatching { StreamCacheProvider.getCacheSpaceBytes(appContext) }.getOrDefault(0L)
             val iBytes = directorySizeBytes(File(appContext.cacheDir, "lumen_image_cache"))
             val dBytes = runCatching {
-                repo.downloads.first()
-                    .filter { it.status == DownloadStatus.COMPLETED.name }
-                    .sumOf { it.totalBytes.coerceAtLeast(0L) }
+                repo.completedDownloads.first()
+                    .sumOf { maxOf(it.totalBytes, it.downloadedBytes).coerceAtLeast(0L) }
             }.getOrDefault(0L)
             Triple(sBytes, iBytes, dBytes)
         }

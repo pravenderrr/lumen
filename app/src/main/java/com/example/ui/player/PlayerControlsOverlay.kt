@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.FormatUtils
 import com.example.model.PlaybackProgress
 import com.example.model.PlayerSheetState
+import com.example.model.SponsorSegment
 import com.example.model.StreamErrorInfo
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackUiState
@@ -162,7 +163,7 @@ fun BoxScope.PlayerControlsOverlay(
         }
     }
 
-    // SponsorBlock "Jump to Highlight" pill (shown until passed, tapped, or dismissed)
+    // SponsorBlock "Jump to Highlight" pill (isolated composable so 1s ticks only recompose the pill)
     val upcomingHighlights = remember(state.sponsorSegments, state.dismissedHighlightUuids) {
         state.sponsorSegments
             .filter {
@@ -172,66 +173,16 @@ fun BoxScope.PlayerControlsOverlay(
             .sortedBy { it.startMs }
     }
     if (upcomingHighlights.isNotEmpty() && !hideAllChromeForPip && state.skipUndo == null) {
-        val positionSec by remember(progressFlow, activeVideo.id) {
-            progressFlow
-                .map { if (it.videoId == activeVideo.id) it.positionMs / 1000L else 0L }
-                .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(initialValue = 0L)
-        val activeHighlight = remember(upcomingHighlights, positionSec) {
-            upcomingHighlights.firstOrNull { (positionSec * 1000L) < it.startMs }
-        }
-        activeHighlight?.let { highlight ->
-            val highlightColor = sponsorSegmentColor(highlight.category)
-            val timeLabel = FormatUtils.formatDuration((highlight.startMs / 1000L).coerceAtLeast(0L))
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.84f),
-                border = BorderStroke(0.5.dp, highlightColor.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 86.dp)
-                    .testTag("sponsorblock_highlight_pill"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = highlightColor,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Highlight · $timeLabel",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = Color.White,
-                    )
-                    TextButton(
-                        onClick = { controller.jumpToHighlight(highlight) },
-                        modifier = Modifier.testTag("sponsorblock_jump_highlight_button"),
-                    ) {
-                        Text(
-                            text = "Jump",
-                            color = highlightColor,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    IconButton(
-                        onClick = { controller.dismissHighlight(highlight.uuid) },
-                        modifier = Modifier.testTag("sponsorblock_dismiss_highlight_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss highlight",
-                            tint = Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-        }
+        SponsorBlockHighlightPill(
+            videoId = activeVideo.id,
+            highlights = upcomingHighlights,
+            progressFlow = progressFlow,
+            onJump = { controller.jumpToHighlight(it) },
+            onDismiss = { controller.dismissHighlight(it.uuid) },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 86.dp),
+        )
     }
 
     // SponsorBlock auto-skip toast + color dot + Undo + Dismiss
@@ -530,6 +481,73 @@ fun BoxScope.PlayerControlsOverlay(
                     .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
                     .padding(bottom = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun SponsorBlockHighlightPill(
+    videoId: String,
+    highlights: List<SponsorSegment>,
+    progressFlow: StateFlow<PlaybackProgress>,
+    onJump: (SponsorSegment) -> Unit,
+    onDismiss: (SponsorSegment) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val positionSec by remember(progressFlow, videoId) {
+        progressFlow
+            .map { if (it.videoId == videoId) it.positionMs / 1000L else 0L }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 0L)
+    val activeHighlight = remember(highlights, positionSec) {
+        highlights.firstOrNull { (positionSec * 1000L) < it.startMs }
+    } ?: return
+
+    val highlightColor = sponsorSegmentColor(activeHighlight.category)
+    val timeLabel = FormatUtils.formatDuration((activeHighlight.startMs / 1000L).coerceAtLeast(0L))
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.84f),
+        border = BorderStroke(0.5.dp, highlightColor.copy(alpha = 0.65f)),
+        modifier = modifier.testTag("sponsorblock_highlight_pill"),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = highlightColor,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Highlight · $timeLabel",
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = Color.White,
+            )
+            TextButton(
+                onClick = { onJump(activeHighlight) },
+                modifier = Modifier.testTag("sponsorblock_jump_highlight_button"),
+            ) {
+                Text(
+                    text = "Jump",
+                    color = highlightColor,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            IconButton(
+                onClick = { onDismiss(activeHighlight) },
+                modifier = Modifier.testTag("sponsorblock_dismiss_highlight_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss highlight",
+                    tint = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

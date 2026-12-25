@@ -65,12 +65,12 @@ object StreamCacheProvider {
                 }
                 return
             }
-        }
-        val cacheDir = File(context.applicationContext.cacheDir, STREAM_CACHE_DIR_NAME)
-        runCatching {
-            if (cacheDir.exists()) {
-                cacheDir.listFiles()?.forEach { child ->
-                    runCatching { child.deleteRecursively() }
+            val cacheDir = File(context.applicationContext.cacheDir, STREAM_CACHE_DIR_NAME)
+            runCatching {
+                if (cacheDir.exists()) {
+                    cacheDir.listFiles()?.forEach { child ->
+                        runCatching { child.deleteRecursively() }
+                    }
                 }
             }
         }
