@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -55,8 +57,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -71,6 +77,7 @@ import com.example.ui.components.LumenVideoCard
 import com.example.ui.components.OfflineStatusPill
 import com.example.ui.components.ShimmerVideoCard
 import com.example.ui.components.UnifiedVideoOverflowMenu
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.LocalLumenExtras
 import com.example.ui.theme.MotionTokens
 import com.example.ui.viewmodel.HomeUiState
@@ -220,28 +227,35 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                             .graphicsLayer { },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = AppConfig.HOME_HEADER_TITLE,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontFamily = androidx.compose.ui.text.font.FontFamily(
-                                    android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD),
-                                ),
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                                fontSize = 23.sp,
-                                letterSpacing = (-0.8).sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_header_wordmark"),
-                        )
+                        ) {
+                            LumenBrandMark(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                glyphColor = Color.White,
+                            )
+                            Text(
+                                text = AppConfig.HOME_HEADER_TITLE,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = DisplayFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 21.sp,
+                                    letterSpacing = (-0.4).sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (!isOnline) {
                             OfflineStatusPill()
                         }
@@ -491,6 +505,53 @@ fun HomeScreen(
                     )
                     .padding(end = 16.dp, bottom = scrollToTopBottomPadding),
             )
+        }
+    }
+}
+
+@Composable
+private fun LumenBrandMark(
+    containerColor: Color,
+    glyphColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) {
+            val w = size.width
+            val h = size.height
+
+            // Minimal rounded-proportion play triangle shifted slightly left to balance the spark
+            val playPath = Path().apply {
+                moveTo(w * 0.16f, h * 0.18f)
+                lineTo(w * 0.72f, h * 0.50f)
+                lineTo(w * 0.16f, h * 0.82f)
+                close()
+            }
+            drawPath(path = playPath, color = glyphColor)
+
+            // Crisp 4-point light spark accent in upper-right
+            val cx = w * 0.80f
+            val cy = h * 0.22f
+            val outer = w * 0.19f
+            val inner = outer * 0.34f
+            val sparkPath = Path().apply {
+                moveTo(cx, cy - outer)
+                lineTo(cx + inner, cy - inner)
+                lineTo(cx + outer, cy)
+                lineTo(cx + inner, cy + inner)
+                lineTo(cx, cy + outer)
+                lineTo(cx - inner, cy + inner)
+                lineTo(cx - outer, cy)
+                lineTo(cx - inner, cy - inner)
+                close()
+            }
+            drawPath(path = sparkPath, color = glyphColor)
         }
     }
 }

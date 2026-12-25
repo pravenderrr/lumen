@@ -3,7 +3,14 @@ package com.example.ui.navigation
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -13,18 +20,24 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -1055,12 +1068,29 @@ fun LumenAppShell(
     }
 }
 
+private data class BottomTabSpec(
+    val tab: AppTab,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+)
+
 @Composable
 private fun LumenBottomNavigationBar(
     activeTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
 ) {
     val extras = LocalLumenExtras.current
+    val tabs = remember {
+        listOf(
+            BottomTabSpec(AppTab.HOME, AppConfig.BOTTOM_TAB_HOME_LABEL, Icons.Rounded.Home, Icons.Outlined.Home),
+            BottomTabSpec(AppTab.SUBSCRIPTIONS, AppConfig.BOTTOM_TAB_SUBS_LABEL, Icons.Rounded.Subscriptions, Icons.Outlined.Subscriptions),
+            BottomTabSpec(AppTab.GROUPS, AppConfig.BOTTOM_TAB_GROUPS_LABEL, Icons.Rounded.FolderCopy, Icons.Outlined.FolderCopy),
+            BottomTabSpec(AppTab.LIBRARY, AppConfig.BOTTOM_TAB_LIBRARY_LABEL, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
+        )
+    }
+    val activeIndex = tabs.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1070,7 +1100,7 @@ private fun LumenBottomNavigationBar(
         border = BorderStroke(0.5.dp, extras.glassHairline),
         shadowElevation = 12.dp,
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
@@ -1082,44 +1112,45 @@ private fun LumenBottomNavigationBar(
                     ),
                 )
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            BottomTabItem(
-                AppTab.HOME,
-                AppConfig.BOTTOM_TAB_HOME_LABEL,
-                Icons.Rounded.Home,
-                Icons.Outlined.Home,
-                activeTab == AppTab.HOME,
+            val tabWidth = maxWidth / tabs.size.toFloat()
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * activeIndex,
+                animationSpec = spring(
+                    dampingRatio = 0.8f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "bottom_nav_pill_offset",
+            )
+
+            // Smooth sliding highlight pill enclosing both icon and label
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(tabWidth)
+                    .padding(horizontal = 4.dp)
+                    .height(50.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(16.dp),
+                    ),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                onSelectTab(AppTab.HOME)
-            }
-            BottomTabItem(
-                AppTab.SUBSCRIPTIONS,
-                AppConfig.BOTTOM_TAB_SUBS_LABEL,
-                Icons.Rounded.Subscriptions,
-                Icons.Outlined.Subscriptions,
-                activeTab == AppTab.SUBSCRIPTIONS,
-            ) {
-                onSelectTab(AppTab.SUBSCRIPTIONS)
-            }
-            BottomTabItem(
-                AppTab.GROUPS,
-                AppConfig.BOTTOM_TAB_GROUPS_LABEL,
-                Icons.Rounded.FolderCopy,
-                Icons.Outlined.FolderCopy,
-                activeTab == AppTab.GROUPS,
-            ) {
-                onSelectTab(AppTab.GROUPS)
-            }
-            BottomTabItem(
-                AppTab.LIBRARY,
-                AppConfig.BOTTOM_TAB_LIBRARY_LABEL,
-                Icons.Rounded.VideoLibrary,
-                Icons.Outlined.VideoLibrary,
-                activeTab == AppTab.LIBRARY,
-            ) {
-                onSelectTab(AppTab.LIBRARY)
+                tabs.forEach { spec ->
+                    BottomTabItem(
+                        tab = spec.tab,
+                        label = spec.label,
+                        selectedIcon = spec.selectedIcon,
+                        unselectedIcon = spec.unselectedIcon,
+                        selected = activeTab == spec.tab,
+                        onClick = { onSelectTab(spec.tab) },
+                        modifier = Modifier.width(tabWidth),
+                    )
+                }
             }
         }
     }
@@ -1133,23 +1164,58 @@ private fun BottomTabItem(
     unselectedIcon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val tint by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 180),
+        label = "bottom_nav_tint_${tab.route}",
+    )
+    val scale by animateFloatAsState(
+        targetValue = when {
+            isPressed -> 0.94f
+            selected -> 1.06f
+            else -> 1.0f
+        },
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "bottom_nav_scale_${tab.route}",
+    )
+
     Column(
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .height(50.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .testTag("tab_${tab.route}"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
-        Icon(
-            imageVector = if (selected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
+        Crossfade(
+            targetState = selected,
+            animationSpec = tween(durationMillis = 180),
+            label = "bottom_nav_icon_${tab.route}",
+        ) { isSelected ->
+            Icon(
+                imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,

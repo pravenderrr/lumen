@@ -159,7 +159,7 @@ fun BoxScope.PlayerControlsOverlay(
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 56.dp),
+                    .padding(bottom = 78.dp),
             ) {
                 Row(
                     modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
@@ -377,45 +377,43 @@ fun BoxScope.PlayerControlsOverlay(
                 }
             }
 
-            Row(
+            PlaybackScrubber(
+                videoId = activeVideo.id,
+                progressFlow = progressFlow,
+                chapters = state.chapters,
+                sponsorSegments = state.sponsorSegments,
+                playbackSpeed = state.activePlaybackSpeed,
+                horizontalSeekPadding = 8.dp,
+                onSeekFinished = { controller.seekTo(it) },
+                onOpenChapters = if (state.chapters.isNotEmpty()) onOpenChaptersSheet else null,
+                trailingAction = {
+                    IconButton(
+                        onClick = {
+                            controller.setSheetState(
+                                if (isFullscreen) PlayerSheetState.EXPANDED else PlayerSheetState.FULLSCREEN,
+                            )
+                        },
+                        modifier = Modifier.testTag("player_fullscreen_toggle"),
+                    ) {
+                        FixedIconSwap(
+                            targetState = isFullscreen,
+                            boxSize = 24.dp,
+                            label = "player_fullscreen_icon",
+                        ) { full ->
+                            Icon(
+                                imageVector = if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (full) "Exit fullscreen" else "Fullscreen",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
-                    .padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                PlaybackScrubber(
-                    videoId = activeVideo.id,
-                    progressFlow = progressFlow,
-                    chapters = state.chapters,
-                    sponsorSegments = state.sponsorSegments,
-                    playbackSpeed = state.activePlaybackSpeed,
-                    onSeekFinished = { controller.seekTo(it) },
-                    onOpenChapters = if (state.chapters.isNotEmpty()) onOpenChaptersSheet else null,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = {
-                        controller.setSheetState(
-                            if (isFullscreen) PlayerSheetState.EXPANDED else PlayerSheetState.FULLSCREEN,
-                        )
-                    },
-                    modifier = Modifier.testTag("player_fullscreen_toggle"),
-                ) {
-                    FixedIconSwap(
-                        targetState = isFullscreen,
-                        boxSize = 24.dp,
-                        label = "player_fullscreen_icon",
-                    ) { full ->
-                        Icon(
-                            imageVector = if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = if (full) "Exit fullscreen" else "Fullscreen",
-                            tint = Color.White,
-                        )
-                    }
-                }
-            }
+                    .padding(bottom = 4.dp),
+            )
         }
     }
 }

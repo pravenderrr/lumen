@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.example.config.AppConfig
 import com.example.data.network.ConnectivityMonitor
 import com.example.data.network.PlayabilityException
@@ -225,6 +226,14 @@ class PlaybackController(
 
     private var player: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
+    private var bandwidthMeter: DefaultBandwidthMeter? = null
+    private val adaptivePolicy = AdaptiveQualityPolicy()
+    private var smoothedBandwidthBps: Long = 0L
+    private var bandwidthSampleCount: Int = 0
+    private var lastAdaptiveSwitchElapsedMs: Long = 0L
+    private var lastAdaptiveEvalElapsedMs: Long = 0L
+    private var wasPlayingBeforeBuffer: Boolean = false
+    private val recentRebufferTimestamps = ArrayDeque<Long>()
     private var manualAudioTrackOverrideId: String? = null
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -277,11 +286,15 @@ class PlaybackController(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying && player?.playbackState == Player.STATE_READY) {
+                wasPlayingBeforeBuffer = true
                 if (healthyPlaybackStartMs == 0L) {
                     healthyPlaybackStartMs = SystemClock.elapsedRealtime()
                 }
             } else {
                 healthyPlaybackStartMs = 0L
+                if (player?.playbackState == Player.STATE_READY && !isPlaying) {
+                    wasPlayingBeforeBuffer = false
+                }
             }
             _uiState.update { it.copy(isPlaying = isPlaying) }
             _progress.update {
@@ -298,11 +311,25 @@ class PlaybackController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             if (playbackState == Player.STATE_READY && player?.isPlaying == true) {
+                wasPlayingBeforeBuffer = true
                 if (healthyPlaybackStartMs == 0L) {
                     healthyPlaybackStartMs = SystemClock.elapsedRealtime()
                 }
-            } else if (buffering || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+            } else if (buffering) {
                 healthyPlaybackStartMs = 0L
+                if (wasPlayingBeforeBuffer) {
+                    val now = SystemClock.elapsedRealtime()
+                    recentRebufferTimestamps.addLast(now)
+                    while (recentRebufferTimestamps.isNotEmpty() &&
+                        now - recentRebufferTimestamps.first() > AdaptiveQualityPolicy.REBUFFER_WINDOW_MS
+                    ) {
+                        recentRebufferTimestamps.removeFirst()
+                    }
+                    maybeAdaptQualityForBandwidth(forceImmediate = true)
+                }
+            } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                healthyPlaybackStartMs = 0L
+                wasPlayingBeforeBuffer = false
             }
             _uiState.update { it.copy(isBuffering = buffering, subtitleRevision = it.subtitleRevision + 1L) }
             _progress.update { it.copy(isBuffering = buffering) }
@@ -374,6 +401,10 @@ class PlaybackController(
             connectivityMonitor.status.collect { net ->
                 if (net.networkEpoch != lastEpoch) {
                     lastEpoch = net.networkEpoch
+                    // Reset EMA bandwidth estimate on network switch so Wi-Fi speed doesn't leak onto Mobile
+                    smoothedBandwidthBps = 0L
+                    bandwidthSampleCount = 0
+                    recentRebufferTimestamps.clear()
                     _uiState.update { it.copy(activeDefaultQualityLabel = activeDefaultQualityLabel()) }
                     val p = player
                     val active = _uiState.value.activeVideo
@@ -390,12 +421,17 @@ class PlaybackController(
         }
     }
 
-    fun attachPlayer(exoPlayer: ExoPlayer, selector: DefaultTrackSelector? = null) {
+    fun attachPlayer(
+        exoPlayer: ExoPlayer,
+        selector: DefaultTrackSelector? = null,
+        meter: DefaultBandwidthMeter? = null,
+    ) {
         runOnMain {
-            if (player === exoPlayer && trackSelector === selector) return@runOnMain
+            if (player === exoPlayer && trackSelector === selector && bandwidthMeter === meter) return@runOnMain
             player?.removeListener(playerListener)
             player = exoPlayer
             trackSelector = selector
+            bandwidthMeter = meter
             exoPlayer.addListener(playerListener)
             runCatching { exoPlayer.skipSilenceEnabled = currentPrefs.skipSilenceEnabled }
             applyTrackSelectorAudioPreference(currentPrefs.defaultAudioMode, manualLocaleOverride = null)
@@ -409,6 +445,24 @@ class PlaybackController(
             _uiState.update { it.copy(isTempSpeedBoostActive = false, activePlaybackSpeed = targetBase) }
             applyLoudnessNorm(currentPrefs.loudnessNormEnabled)
             startProgressTicker()
+        }
+    }
+
+    /** Receives live throughput samples from ExoPlayer's shared DefaultBandwidthMeter. */
+    fun onBandwidthSample(elapsedMs: Long, bytesTransferred: Long, bitrateEstimate: Long) {
+        val sampleBps = when {
+            elapsedMs >= 50L && bytesTransferred >= 16_384L -> (bytesTransferred * 8_000L) / elapsedMs
+            bitrateEstimate > 0L -> bitrateEstimate
+            else -> return
+        }
+        val blendedSample = if (bitrateEstimate > 0L && sampleBps > 0L) {
+            (sampleBps * 0.65 + bitrateEstimate * 0.35).toLong()
+        } else {
+            sampleBps
+        }
+        if (blendedSample > 0L) {
+            smoothedBandwidthBps = adaptivePolicy.updateEma(smoothedBandwidthBps, blendedSample)
+            bandwidthSampleCount++
         }
     }
 
@@ -461,6 +515,7 @@ class PlaybackController(
             player?.removeListener(playerListener)
             player = null
             trackSelector = null
+            bandwidthMeter = null
             mediaControllerFuture?.let { MediaController.releaseFuture(it) }
             mediaControllerFuture = null
             releaseLoudnessEnhancer()
@@ -561,6 +616,10 @@ class PlaybackController(
         retryVideoId = video.id
         retryStep = 0
         healthyPlaybackStartMs = 0L
+        wasPlayingBeforeBuffer = false
+        lastAdaptiveSwitchElapsedMs = 0L
+        lastAdaptiveEvalElapsedMs = 0L
+        recentRebufferTimestamps.clear()
         resetTempSpeedBoost()
     }
 
@@ -1388,6 +1447,21 @@ class PlaybackController(
                 val chosenVideo = when {
                     effectiveAudioOnly -> null
                     forceH264 -> pickSafeAvcVideoOption(bundle.videoOptions, bundle.progressiveOptions, targetHeight.coerceAtMost(720))
+                    overrideLabel == null && defaultLabel == "Auto" -> {
+                        val knownBps = currentEstimatedBandwidthBps()
+                        adaptivePolicy.selectTargetOption(
+                            isAutoMode = true,
+                            options = allVideoOptions,
+                            currentOption = null,
+                            estimatedBps = knownBps,
+                            maxCapHeight = targetHeight,
+                            prefer60fps = prefer60fpsOnCurrentNetwork(),
+                            preferredCodec = currentPrefs.preferredCodec,
+                            elapsedSinceLastSwitchMs = AdaptiveQualityPolicy.DEFAULT_ROUTINE_COOLDOWN_MS,
+                            sampleCount = bandwidthSampleCount,
+                            recentRebufferCount = 0,
+                        ) ?: pickBestVideoOption(allVideoOptions, bundle.progressiveOptions, targetHeight)
+                    }
                     else -> pickBestVideoOption(allVideoOptions, bundle.progressiveOptions, targetHeight)
                 }
                 val fallbackNote = if (!effectiveAudioOnly) buildFallbackNote(overrideLabel, chosenVideo) else null
@@ -2248,10 +2322,97 @@ class PlaybackController(
                         retryStep = 0
                     }
 
+                    maybeAdaptQualityForBandwidth(forceImmediate = false)
+
                     historyTracker.maybeSaveThrottled(scope, active.id, pos, dur, playing)
                 }
                 delay(AppConfig.PROGRESS_TICK_MS)
             }
+        }
+    }
+
+    private fun currentEstimatedBandwidthBps(): Long {
+        if (smoothedBandwidthBps > 0L) return smoothedBandwidthBps
+        return runCatching { bandwidthMeter?.bitrateEstimate ?: 0L }.getOrDefault(0L)
+            .takeIf { it > 0L } ?: 0L
+    }
+
+    private fun maybeAdaptQualityForBandwidth(forceImmediate: Boolean) {
+        val state = _uiState.value
+        val active = state.activeVideo ?: return
+        val bundle = activeBundle ?: return
+        val p = player ?: return
+
+        // Strictly Auto mode only — NEVER override manual choice, Audio Only, or offline files.
+        val isAutoMode = state.selectedQualityLabel == "Auto" &&
+            state.sessionQualityOverride == null &&
+            !state.isAudioOnly &&
+            !active.isOfflineAvailable &&
+            activeLocalFileUri == null
+        if (!isAutoMode) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (!forceImmediate && now - lastAdaptiveEvalElapsedMs < 2_000L) return
+        lastAdaptiveEvalElapsedMs = now
+
+        while (recentRebufferTimestamps.isNotEmpty() &&
+            now - recentRebufferTimestamps.first() > AdaptiveQualityPolicy.REBUFFER_WINDOW_MS
+        ) {
+            recentRebufferTimestamps.removeFirst()
+        }
+
+        val currentVideoOpt = activeVideoOption ?: return
+        val pool = if (bundle.videoOptions.isNotEmpty()) bundle.videoOptions else bundle.progressiveOptions
+        val maxCapHeight = desiredTargetHeight()
+        val elapsedSinceSwitch = if (lastAdaptiveSwitchElapsedMs == 0L) {
+            AdaptiveQualityPolicy.DEFAULT_ROUTINE_COOLDOWN_MS
+        } else {
+            (now - lastAdaptiveSwitchElapsedMs).coerceAtLeast(0L)
+        }
+
+        val nextOpt = adaptivePolicy.selectTargetOption(
+            isAutoMode = true,
+            options = pool,
+            currentOption = currentVideoOpt,
+            estimatedBps = currentEstimatedBandwidthBps(),
+            maxCapHeight = maxCapHeight,
+            prefer60fps = prefer60fpsOnCurrentNetwork(),
+            preferredCodec = currentPrefs.preferredCodec,
+            elapsedSinceLastSwitchMs = elapsedSinceSwitch,
+            sampleCount = bandwidthSampleCount,
+            recentRebufferCount = recentRebufferTimestamps.size,
+        ) ?: return
+
+        val chosenAudio = state.selectedAudioTrack ?: AudioTrackSelector.selectDefaultTrack(
+            tracks = bundle.audioTracks,
+            mode = currentPrefs.defaultAudioMode,
+            deviceLanguageTag = Locale.getDefault().toLanguageTag(),
+        )
+        val currentPos = runCatching { p.currentPosition }.getOrDefault(_progress.value.positionMs).coerceAtLeast(0L)
+        val wasPlaying = runCatching { p.playWhenReady }.getOrDefault(true)
+
+        lastAdaptiveSwitchElapsedMs = now
+        recentRebufferTimestamps.clear()
+        activeVideoOption = nextOpt
+        runCatching {
+            applyMediaSource(
+                video = active,
+                videoOpt = nextOpt,
+                audioOpt = chosenAudio,
+                subtitleOpt = null,
+                seekToMs = currentPos,
+                autoPlay = wasPlaying,
+            )
+            _uiState.update {
+                it.copy(
+                    actualPlayingHeight = nextOpt.effectiveTierHeight,
+                    activeQualityBadge = nextOpt.qualityBadge,
+                    streamError = null,
+                )
+            }
+        }.onFailure { err ->
+            DiagnosticsLogger.recordNonFatal("AdaptiveQuality", "Failed seamless switch to ${nextOpt.effectiveTierHeight}p", err)
+            activeVideoOption = currentVideoOpt
         }
     }
 

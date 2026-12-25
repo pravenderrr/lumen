@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -18,6 +20,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -61,6 +65,10 @@ class LumenPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private var bandwidthMeter: DefaultBandwidthMeter? = null
+    private val bandwidthListener = BandwidthMeter.EventListener { elapsedMs, bytesTransferred, bitrateEstimate ->
+        appContainer.playbackController.onBandwidthSample(elapsedMs.toLong(), bytesTransferred, bitrateEstimate)
+    }
 
     @Volatile
     private var isPlaceholderForegroundActive = false
@@ -92,8 +100,14 @@ class LumenPlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val meter = DefaultBandwidthMeter.Builder(this).build().also {
+            it.addEventListener(Handler(Looper.getMainLooper()), bandwidthListener)
+            bandwidthMeter = it
+        }
+
         player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
+            .setBandwidthMeter(meter)
             .setTrackSelector(trackSelector)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -151,7 +165,7 @@ class LumenPlaybackService : MediaSessionService() {
             .setCallback(callback)
             .build()
 
-        appContainer.playbackController.attachPlayer(player, trackSelector)
+        appContainer.playbackController.attachPlayer(player, trackSelector, bandwidthMeter)
 
         // Two-way sync Favorite button icon in Android 13+ notification shade
         serviceScope.launch {
@@ -316,6 +330,8 @@ class LumenPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching { bandwidthMeter?.removeEventListener(bandwidthListener) }
+        bandwidthMeter = null
         runCatching { appContainer.playbackController.detachPlayer() }
         mediaSession?.run {
             runCatching {
