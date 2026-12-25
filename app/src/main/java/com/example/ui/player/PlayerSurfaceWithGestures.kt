@@ -110,13 +110,18 @@ fun VideoSurfaceHost(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
                             runCatching { player.setVideoSurfaceView(this) }
+                            tag = player
                         }
                     },
                     update = { surfaceView ->
-                        runCatching { player.setVideoSurfaceView(surfaceView) }
+                        if (surfaceView.tag !== player) {
+                            runCatching { player.setVideoSurfaceView(surfaceView) }
+                            surfaceView.tag = player
+                        }
                     },
                     onRelease = { surfaceView ->
                         runCatching { player.clearVideoSurfaceView(surfaceView) }
+                        surfaceView.tag = null
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

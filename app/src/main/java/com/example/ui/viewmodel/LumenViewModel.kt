@@ -5,8 +5,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import coil3.SingletonImageLoader
 import com.example.BuildConfig
 import com.example.config.AppConfig
+import com.example.playback.StreamCacheProvider
+import java.io.File
 import com.example.data.local.CachedFeedItemEntity
 import com.example.data.local.ChannelGroupEntity
 import com.example.data.local.DownloadEntity
@@ -81,6 +84,17 @@ data class HomeUiState(
     val isLoadingMore: Boolean = false,
     val error: String? = null,
 )
+
+data class StorageUsageSummary(
+    val streamCacheBytes: Long = 0L,
+    val imageCacheBytes: Long = 0L,
+    val downloadsBytes: Long = 0L,
+    val isLoading: Boolean = false,
+    val isClearingStreamCache: Boolean = false,
+    val isClearingImageCache: Boolean = false,
+) {
+    val totalBytes: Long get() = streamCacheBytes + imageCacheBytes + downloadsBytes
+}
 
 private data class HomeChipCacheEntry(
     val rawVideos: List<VideoItem>,
@@ -240,6 +254,9 @@ class LumenViewModel(
 
     private val _isRefreshingSubs = MutableStateFlow(false)
     val isRefreshingSubs: StateFlow<Boolean> = _isRefreshingSubs.asStateFlow()
+
+    private val _storageUsage = MutableStateFlow(StorageUsageSummary())
+    val storageUsage: StateFlow<StorageUsageSummary> = _storageUsage.asStateFlow()
 
     private val _selectedGroupId = MutableStateFlow<Long?>(null)
     val selectedGroupId: StateFlow<Long?> = _selectedGroupId.asStateFlow()
@@ -1766,6 +1783,7 @@ class LumenViewModel(
     fun setDefaultFullscreenResizeMode(mode: FullscreenResizeMode) = viewModelScope.launch { prefsManager.setDefaultFullscreenResizeMode(mode) }
     fun setAutoplayNextVideo(enabled: Boolean) = viewModelScope.launch { prefsManager.setAutoplayNextVideo(enabled) }
     fun setBackgroundAudioMode(enabled: Boolean) = viewModelScope.launch { prefsManager.setBackgroundAudioMode(enabled) }
+    fun setPipEnabled(enabled: Boolean) = viewModelScope.launch { prefsManager.setPipEnabled(enabled) }
     fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { prefsManager.setWifiOnlyDownloads(enabled) }
     fun setHideShorts(enabled: Boolean) = viewModelScope.launch { prefsManager.setHideShorts(enabled) }
     fun setRememberVideoPosition(enabled: Boolean) = viewModelScope.launch {
@@ -1799,5 +1817,65 @@ class LumenViewModel(
     fun setDownloadFolder(uri: Uri?, label: String) = viewModelScope.launch {
         prefsManager.setDownloadFolder(uri?.toString(), label)
         showToast("Download location updated")
+    }
+
+    fun refreshStorageUsage() = viewModelScope.launch {
+        _storageUsage.update { it.copy(isLoading = true) }
+        val appContext = container.appContext
+        val (streamBytes, imageBytes, downloadBytes) = withContext(Dispatchers.IO) {
+            val sBytes = runCatching { StreamCacheProvider.getCacheSpaceBytes(appContext) }.getOrDefault(0L)
+            val iBytes = directorySizeBytes(File(appContext.cacheDir, "lumen_image_cache"))
+            val dBytes = runCatching {
+                repo.downloads.first()
+                    .filter { it.status == DownloadStatus.COMPLETED.name }
+                    .sumOf { it.totalBytes.coerceAtLeast(0L) }
+            }.getOrDefault(0L)
+            Triple(sBytes, iBytes, dBytes)
+        }
+        _storageUsage.update {
+            it.copy(
+                streamCacheBytes = streamBytes,
+                imageCacheBytes = imageBytes,
+                downloadsBytes = downloadBytes,
+                isLoading = false,
+            )
+        }
+    }
+
+    fun clearStreamCache() = viewModelScope.launch {
+        if (_storageUsage.value.isClearingStreamCache) return@launch
+        _storageUsage.update { it.copy(isClearingStreamCache = true) }
+        withContext(Dispatchers.IO) {
+            StreamCacheProvider.clearAll(container.appContext)
+        }
+        _storageUsage.update { it.copy(isClearingStreamCache = false) }
+        refreshStorageUsage()
+        showToast("Stream cache cleared")
+    }
+
+    fun clearImageCache() = viewModelScope.launch {
+        if (_storageUsage.value.isClearingImageCache) return@launch
+        _storageUsage.update { it.copy(isClearingImageCache = true) }
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val loader = SingletonImageLoader.get(container.appContext)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+        }
+        _storageUsage.update { it.copy(isClearingImageCache = false) }
+        refreshStorageUsage()
+        showToast("Image cache cleared")
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                total += runCatching { file.length() }.getOrDefault(0L)
+            }
+        }
+        return total
     }
 }

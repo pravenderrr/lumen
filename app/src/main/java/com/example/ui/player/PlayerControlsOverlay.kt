@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -47,22 +49,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.example.ui.theme.FixedIconSwap
 import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.sponsorSegmentColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.FormatUtils
 import com.example.model.PlaybackProgress
 import com.example.model.PlayerSheetState
 import com.example.model.StreamErrorInfo
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackUiState
+import com.example.playback.SponsorBlockController
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun BoxScope.PlayerControlsOverlay(
@@ -150,28 +162,127 @@ fun BoxScope.PlayerControlsOverlay(
         }
     }
 
-    // SponsorBlock auto-skip toast + Undo
-    state.skipUndo?.let { undo ->
-        if (!hideAllChromeForPip) {
+    // SponsorBlock "Jump to Highlight" pill (shown until passed, tapped, or dismissed)
+    val upcomingHighlights = remember(state.sponsorSegments, state.dismissedHighlightUuids) {
+        state.sponsorSegments
+            .filter {
+                it.category == SponsorBlockController.CATEGORY_HIGHLIGHT &&
+                    it.uuid !in state.dismissedHighlightUuids
+            }
+            .sortedBy { it.startMs }
+    }
+    if (upcomingHighlights.isNotEmpty() && !hideAllChromeForPip && state.skipUndo == null) {
+        val positionSec by remember(progressFlow, activeVideo.id) {
+            progressFlow
+                .map { if (it.videoId == activeVideo.id) it.positionMs / 1000L else 0L }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = 0L)
+        val activeHighlight = remember(upcomingHighlights, positionSec) {
+            upcomingHighlights.firstOrNull { (positionSec * 1000L) < it.startMs }
+        }
+        activeHighlight?.let { highlight ->
+            val highlightColor = sponsorSegmentColor(highlight.category)
+            val timeLabel = FormatUtils.formatDuration((highlight.startMs / 1000L).coerceAtLeast(0L))
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.85f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                color = Color.Black.copy(alpha = 0.84f),
+                border = BorderStroke(0.5.dp, highlightColor.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 78.dp),
+                    .padding(bottom = 86.dp)
+                    .testTag("sponsorblock_highlight_pill"),
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = highlightColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Highlight · $timeLabel",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = Color.White,
+                    )
+                    TextButton(
+                        onClick = { controller.jumpToHighlight(highlight) },
+                        modifier = Modifier.testTag("sponsorblock_jump_highlight_button"),
+                    ) {
+                        Text(
+                            text = "Jump",
+                            color = highlightColor,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    IconButton(
+                        onClick = { controller.dismissHighlight(highlight.uuid) },
+                        modifier = Modifier.testTag("sponsorblock_dismiss_highlight_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss highlight",
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // SponsorBlock auto-skip toast + color dot + Undo + Dismiss
+    state.skipUndo?.let { undo ->
+        if (!hideAllChromeForPip) {
+            val segColor = sponsorSegmentColor(undo.segment.category)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.86f),
+                border = BorderStroke(0.5.dp, segColor.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 86.dp)
+                    .testTag("sponsorblock_skip_undo_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(segColor),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Skipped ${undo.segment.displayName}",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
                     )
-                    TextButton(onClick = { controller.undoLastSponsorSkip() }) {
-                        Text("Undo", color = MaterialTheme.colorScheme.primary)
+                    TextButton(
+                        onClick = { controller.undoLastSponsorSkip() },
+                        modifier = Modifier.testTag("sponsorblock_undo_button"),
+                    ) {
+                        Text(
+                            text = "Undo",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    IconButton(
+                        onClick = { controller.dismissSkipUndo() },
+                        modifier = Modifier.testTag("sponsorblock_undo_dismiss_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss skip notification",
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -314,12 +425,17 @@ fun BoxScope.PlayerControlsOverlay(
                         }
                     }
                 }
-                IconButton(onClick = onRequestPip) {
-                    Icon(
-                        imageVector = Icons.Outlined.PictureInPictureAlt,
-                        contentDescription = "Picture in Picture",
-                        tint = Color.White,
-                    )
+                if (state.isPipEnabled) {
+                    IconButton(
+                        onClick = onRequestPip,
+                        modifier = Modifier.testTag("player_pip_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Picture in Picture",
+                            tint = Color.White,
+                        )
+                    }
                 }
                 IconButton(onClick = onOpenQualitySheet) {
                     Icon(

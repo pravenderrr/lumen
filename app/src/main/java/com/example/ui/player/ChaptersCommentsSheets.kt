@@ -1,9 +1,12 @@
 package com.example.ui.player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,8 +56,10 @@ import com.example.model.PlaylistItem
 import com.example.model.VideoItem
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackUiState
+import com.example.playback.SponsorBlockController
 import com.example.ui.components.LumenArtworkImage
 import com.example.ui.theme.LocalLumenExtras
+import com.example.ui.theme.sponsorSegmentColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -334,7 +339,110 @@ fun QualitySettingsSheet(
                     modifier = Modifier.testTag("quality_background_play_switch"),
                 )
             }
+            if (state.sponsorSegments.isNotEmpty()) {
+                SponsorBlockSummaryCard(
+                    state = state,
+                    onJumpToHighlight = { seg ->
+                        controller.jumpToHighlight(seg)
+                        onDismiss()
+                    },
+                )
+            }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SponsorBlockSummaryCard(
+    state: PlaybackUiState,
+    onJumpToHighlight: (com.example.model.SponsorSegment) -> Unit,
+) {
+    val grouped = state.sponsorSegments.groupBy { it.category }
+    val totalSavedMs = state.sponsorSegments
+        .filter { it.category != SponsorBlockController.CATEGORY_HIGHLIGHT }
+        .sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+    val savedLabel = if (totalSavedMs >= 1000L) {
+        val totalSec = totalSavedMs / 1000L
+        val min = totalSec / 60L
+        val sec = totalSec % 60L
+        if (min > 0L) "${min}m ${sec}s total" else "${sec}s total"
+    } else {
+        null
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(0.5.dp, LocalLumenExtras.current.glassHairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quality_sponsorblock_summary"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "SponsorBlock",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                savedLabel?.let { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                grouped.forEach { (category, segments) ->
+                    val sample = segments.first()
+                    val color = sponsorSegmentColor(category)
+                    val isHighlight = category == SponsorBlockController.CATEGORY_HIGHLIGHT
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = color.copy(alpha = 0.14f),
+                        border = BorderStroke(0.5.dp, color.copy(alpha = 0.45f)),
+                        modifier = if (isHighlight) {
+                            Modifier.clickable { onJumpToHighlight(sample) }
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(color),
+                            )
+                            Text(
+                                text = if (isHighlight) {
+                                    "Highlight · ${FormatUtils.formatDuration((sample.startMs / 1000L).coerceAtLeast(0L))}"
+                                } else {
+                                    "${segments.size} ${sample.displayName}"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

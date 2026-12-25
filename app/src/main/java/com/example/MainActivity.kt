@@ -73,17 +73,23 @@ class MainActivity : ComponentActivity() {
             val playbackState by viewModel.playbackController.uiState.collectAsStateWithLifecycle()
 
             LaunchedEffect(
+                playbackState.isPipEnabled,
                 playbackState.isPlaying,
                 playbackState.isBackgroundPlayEffective,
                 playbackState.isAudioOnly,
                 playbackState.activeVideo?.id,
+                playbackState.videoWidth,
+                playbackState.videoHeight,
             ) {
                 pipController.updateParams(
-                    autoEnter = playbackState.isPlaying &&
+                    autoEnter = playbackState.isPipEnabled &&
+                        playbackState.isPlaying &&
                         !playbackState.isBackgroundPlayEffective &&
                         !playbackState.isAudioOnly &&
                         playbackState.activeVideo != null,
                     isPlaying = playbackState.isPlaying,
+                    videoWidth = playbackState.videoWidth,
+                    videoHeight = playbackState.videoHeight,
                 )
             }
 
@@ -105,7 +111,15 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     isInPipMode = isInPipModeState,
                     isTransitioningToPip = isTransitioningToPipState,
-                    onRequestPip = { pipController.enterPipSafely(playbackState.isPlaying) },
+                    onRequestPip = {
+                        if (playbackState.isPipEnabled) {
+                            pipController.enterPipSafely(
+                                isPlaying = playbackState.isPlaying,
+                                videoWidth = playbackState.videoWidth,
+                                videoHeight = playbackState.videoHeight,
+                            )
+                        }
+                    },
                     onUpdatePipSourceRect = { rect -> pipController.updateSourceRect(rect) },
                 )
             }
@@ -176,6 +190,25 @@ class MainActivity : ComponentActivity() {
         ) {
             runCatching {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S) {
+            val state = viewModel.playbackController.uiState.value
+            if (state.isPipEnabled &&
+                state.isPlaying &&
+                !state.isBackgroundPlayEffective &&
+                !state.isAudioOnly &&
+                state.activeVideo != null
+            ) {
+                pipController.enterPipSafely(
+                    isPlaying = true,
+                    videoWidth = state.videoWidth,
+                    videoHeight = state.videoHeight,
+                )
             }
         }
     }

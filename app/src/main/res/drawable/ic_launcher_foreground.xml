@@ -10,16 +10,16 @@
         android:pathData="M54,24 C70.57,24 84,37.43 84,54 C84,70.57 70.57,84 54,84 C37.43,84 24,70.57 24,54 C24,37.43 37.43,24 54,24 Z"
         android:fillAlpha="0.16"
         android:fillColor="#FF2D55" />
-    <!-- Primary luminous geometric play prism (43,35 -> 73,54 -> 43,73) -->
+    <!-- Primary luminous geometric play prism (centered vertically at y = 54.0) -->
     <path
-        android:pathData="M43.5,35.5 C43.5,33.3 45.9,31.9 47.8,33.1 L73.2,49.4 C75.0,50.5 75.0,53.1 73.2,54.2 L47.8,70.5 C45.9,71.7 43.5,70.3 43.5,68.1 Z">
+        android:pathData="M43.5,37.7 C43.5,35.5 45.9,34.1 47.8,35.3 L73.2,51.6 C75.0,52.7 75.0,55.3 73.2,56.4 L47.8,72.7 C45.9,73.9 43.5,72.5 43.5,70.3 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
                 android:startX="41"
-                android:startY="32"
+                android:startY="34.2"
                 android:endX="75"
-                android:endY="72">
+                android:endY="74.2">
                 <item android:color="#FFFF4F6D" android:offset="0.0" />
                 <item android:color="#FFFA233B" android:offset="0.55" />
                 <item android:color="#FFC9184A" android:offset="1.0" />
@@ -30,5 +30,5 @@
     <path
         android:fillColor="#FFFFFF"
         android:fillAlpha="0.28"
-        android:pathData="M45.8,36.8 L67.6,51.0 L45.8,51.0 Z" />
+        android:pathData="M45.8,39.0 L67.6,53.2 L45.8,53.2 Z" />
 </vector>

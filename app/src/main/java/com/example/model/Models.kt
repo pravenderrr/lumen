@@ -282,6 +282,7 @@ data class SponsorSegment(
             "music_offtopic" -> "Non-Music"
             "preview" -> "Preview"
             "filler" -> "Filler"
+            "poi_highlight" -> "Highlight"
             else -> category.replaceFirstChar { it.uppercase(Locale.US) }
         }
 }

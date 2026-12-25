@@ -17,7 +17,7 @@ import com.example.playback.QueuePreloader
 import okhttp3.OkHttpClient
 
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val okHttpClient: OkHttpClient = OkHttpDownloader.buildDefaultClient()
     val streamingOkHttpClient: OkHttpClient = okHttpClient.newBuilder().build()

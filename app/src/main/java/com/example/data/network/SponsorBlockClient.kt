@@ -42,13 +42,14 @@ class SponsorBlockClient(baseClient: OkHttpClient) {
                         val obj = array.optJSONObject(i) ?: continue
                         val seg = obj.optJSONArray("segment") ?: continue
                         if (seg.length() < 2) continue
+                        val category = obj.optString("category", "sponsor")
                         val startMs = (seg.optDouble(0, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
                         val endMs = (seg.optDouble(1, 0.0) * 1000.0).toLong().coerceAtLeast(startMs)
-                        if (endMs <= startMs) continue
+                        if (category != "poi_highlight" && endMs <= startMs) continue
                         add(
                             SponsorSegment(
                                 uuid = obj.optString("UUID", "${i}_$startMs"),
-                                category = obj.optString("category", "sponsor"),
+                                category = category,
                                 startMs = startMs,
                                 endMs = endMs,
                             ),

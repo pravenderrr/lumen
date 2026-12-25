@@ -20,11 +20,13 @@ object StreamCacheProvider {
 
     private val lock = Any()
 
+    const val STREAM_CACHE_DIR_NAME = "lumen_stream_cache"
+
     fun get(context: Context): SimpleCache {
         return instance ?: synchronized(lock) {
             instance ?: run {
                 val appContext = context.applicationContext
-                val cacheDir = File(appContext.cacheDir, "lumen_stream_cache")
+                val cacheDir = File(appContext.cacheDir, STREAM_CACHE_DIR_NAME)
                 if (!cacheDir.exists()) cacheDir.mkdirs()
                 SimpleCache(
                     cacheDir,
@@ -33,6 +35,56 @@ object StreamCacheProvider {
                 ).also { instance = it }
             }
         }
+    }
+
+    /**
+     * Returns current disk bytes consumed by the streaming cache without initializing a new SimpleCache.
+     */
+    fun getCacheSpaceBytes(context: Context): Long {
+        synchronized(lock) {
+            instance?.let { cache ->
+                return runCatching { cache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
+            }
+        }
+        val cacheDir = File(context.applicationContext.cacheDir, STREAM_CACHE_DIR_NAME)
+        return directorySizeBytes(cacheDir)
+    }
+
+    /**
+     * Clears all cached streaming byte spans safely without affecting downloads or user data.
+     */
+    fun clearAll(context: Context) {
+        synchronized(lock) {
+            val cache = instance
+            if (cache != null) {
+                runCatching {
+                    val allKeys = cache.keys.toList()
+                    allKeys.forEach { key ->
+                        runCatching { cache.removeResource(key) }
+                    }
+                }
+                return
+            }
+        }
+        val cacheDir = File(context.applicationContext.cacheDir, STREAM_CACHE_DIR_NAME)
+        runCatching {
+            if (cacheDir.exists()) {
+                cacheDir.listFiles()?.forEach { child ->
+                    runCatching { child.deleteRecursively() }
+                }
+            }
+        }
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                total += runCatching { file.length() }.getOrDefault(0L)
+            }
+        }
+        return total
     }
 
     /**

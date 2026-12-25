@@ -8,6 +8,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.example.config.AppConfig
 import com.example.di.AppContainer
 import com.example.diagnostics.DiagnosticsLogger
 import okio.Path.Companion.toOkioPath
@@ -44,7 +45,7 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "lumen_image_cache").toOkioPath())
-                    .maxSizeBytes(120L * 1024L * 1024L)
+                    .maxSizeBytes(AppConfig.IMAGE_CACHE_MAX_BYTES)
                     .build()
             }
             .crossfade(180)

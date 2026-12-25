@@ -72,6 +72,9 @@ object SidecarSubtitleParser {
     private val MULTI_SPACE_REGEX = Regex("""[ \t]{2,}""")
     private val XML_ATTR_REGEX = Regex("""([A-Za-z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
     private val XML_TOKEN_REGEX = Regex("""<!--[\s\S]*?-->|<![\s\S]*?>|</?\s*([A-Za-z0-9:_-]+)([^>]*?)(/?)>|([^<]+)""")
+    private val SRT_DETECT_REGEX = Regex("""^\d+\s*\r?\n\d{2}:\d{2}:\d{2},\d{3}\s*-->""", RegexOption.MULTILINE)
+    private val SRT_COMMA_MS_REGEX = Regex("""\d{2}:\d{2},\d{3}""")
+    private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 
     fun parse(rawPayload: String, mimeHint: String = "", contentTypeHeader: String = ""): ParsedSubtitleResult {
         val cleaned = rawPayload.removePrefix("\uFEFF").trim()
@@ -113,8 +116,8 @@ object SidecarSubtitleParser {
             hint.contains("vtt") -> "vtt"
             hint.contains("ttml") || hint.contains("xml") || hint.contains("srv3") -> "xml"
             hint.contains("subrip") || hint.contains("srt") -> "srt"
-            Regex("""^\d+\s*\r?\n\d{2}:\d{2}:\d{2},\d{3}\s*-->""", RegexOption.MULTILINE).containsMatchIn(head) -> "srt"
-            head.contains("-->") -> if (Regex("""\d{2}:\d{2},\d{3}""").containsMatchIn(head)) "srt" else "vtt"
+            SRT_DETECT_REGEX.containsMatchIn(head) -> "srt"
+            head.contains("-->") -> if (SRT_COMMA_MS_REGEX.containsMatchIn(head)) "srt" else "vtt"
             else -> "unknown"
         }
     }
@@ -518,7 +521,7 @@ object SidecarSubtitleParser {
     fun cleanCueText(raw: String): String {
         return raw
             .replace(INLINE_TIMESTAMP_TAG_REGEX, "")
-            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(BR_TAG_REGEX, "\n")
             .replace(GENERIC_HTML_TAG_REGEX, "")
             .let { decodeHtmlEntities(it) }
             .replace('\u00A0', ' ')

@@ -117,7 +117,10 @@ data class PlaybackUiState(
     val captionTextSize: CaptionTextSize = CaptionTextSize.NORMAL,
     val isAudioOnly: Boolean = false,
     val isBackgroundAudioMode: Boolean = false,
+    val isPipEnabled: Boolean = AppConfig.DEFAULT_PIP_ENABLED,
     val videoBackgroundPlayOverride: Boolean? = null,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val basePlaybackSpeed: Float = 1.0f,
@@ -132,6 +135,7 @@ data class PlaybackUiState(
     val isLoudnessNormEnabled: Boolean = false,
     val sponsorSegments: List<SponsorSegment> = emptyList(),
     val skipUndo: SkipUndoState? = null,
+    val dismissedHighlightUuids: Set<String> = emptySet(),
     val chapters: List<ChapterItem> = emptyList(),
     val description: String = "",
     val descriptionType: String = "PLAIN_TEXT",
@@ -360,6 +364,15 @@ class PlaybackController(
             setTempSpeedBoost(false)
         }
 
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                _uiState.update {
+                    if (it.videoWidth == videoSize.width && it.videoHeight == videoSize.height) it
+                    else it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height)
+                }
+            }
+        }
+
         override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
             // Native ExoPlayer cues are ignored; Sidecar SubtitleOverlay renders all captions.
         }
@@ -381,6 +394,7 @@ class PlaybackController(
                         isSkipSilenceEnabled = prefs.skipSilenceEnabled,
                         isLoudnessNormEnabled = prefs.loudnessNormEnabled,
                         isBackgroundAudioMode = prefs.backgroundAudioMode,
+                        isPipEnabled = prefs.pipEnabled,
                         activeDefaultQualityLabel = activeDefaultQualityLabel(),
                         captionTextSize = prefs.captionTextSize,
                         longPressBoostSpeed = prefs.longPressBoostSpeed,
@@ -673,8 +687,11 @@ class PlaybackController(
                 isTempSpeedBoostActive = false,
                 isAudioOnly = forceAudioOnly,
                 videoBackgroundPlayOverride = null,
+                videoWidth = 0,
+                videoHeight = 0,
                 sponsorSegments = emptyList(),
                 skipUndo = null,
+                dismissedHighlightUuids = emptySet(),
                 chapters = emptyList(),
                 description = "",
                 descriptionType = "PLAIN_TEXT",
@@ -736,8 +753,11 @@ class PlaybackController(
                 activePlaybackSpeed = initSpeed,
                 isTempSpeedBoostActive = false,
                 videoBackgroundPlayOverride = null,
+                videoWidth = 0,
+                videoHeight = 0,
                 sponsorSegments = emptyList(),
                 skipUndo = null,
+                dismissedHighlightUuids = emptySet(),
                 chapters = emptyList(),
                 description = "",
                 descriptionType = "PLAIN_TEXT",
@@ -783,8 +803,11 @@ class PlaybackController(
                 actualPlayingHeight = 0,
                 selectedQualityLabel = if (state.isAudioOnly) "Audio Only" else "Auto",
                 videoBackgroundPlayOverride = null,
+                videoWidth = 0,
+                videoHeight = 0,
                 sponsorSegments = emptyList(),
                 skipUndo = null,
+                dismissedHighlightUuids = emptySet(),
                 chapters = emptyList(),
                 comments = emptyList(),
                 commentsTotalCount = -1,
@@ -2126,6 +2149,7 @@ class PlaybackController(
             basePlaybackSpeed = currentPrefs.defaultPlaybackSpeed,
             activePlaybackSpeed = currentPrefs.defaultPlaybackSpeed,
             isBackgroundAudioMode = currentPrefs.backgroundAudioMode,
+            isPipEnabled = currentPrefs.pipEnabled,
             activeDefaultQualityLabel = activeDefaultQualityLabel(),
         )
         _progress.value = PlaybackProgress()
@@ -2139,7 +2163,20 @@ class PlaybackController(
     }
 
     fun dismissSkipUndo() {
+        undoToastJob?.cancel()
         _uiState.update { it.copy(skipUndo = null) }
+    }
+
+    fun dismissHighlight(uuid: String) {
+        _uiState.update { s ->
+            if (uuid in s.dismissedHighlightUuids) s
+            else s.copy(dismissedHighlightUuids = s.dismissedHighlightUuids + uuid)
+        }
+    }
+
+    fun jumpToHighlight(segment: SponsorSegment) {
+        seekTo(segment.startMs)
+        dismissHighlight(segment.uuid)
     }
 
     fun toggleLikeActiveVideo() {

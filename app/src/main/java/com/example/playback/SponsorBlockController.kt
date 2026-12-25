@@ -8,7 +8,9 @@ import com.example.model.SponsorSegment
  * Coordinates SponsorBlock auto-skipping with a strict per-videoId skipped-set and
  * 1500ms post-skip cooldown so rapid re-skip loops can never freeze or crash ExoPlayer.
  */
-class SponsorBlockController {
+class SponsorBlockController(
+    private val elapsedMsProvider: () -> Long = { SystemClock.elapsedRealtime() },
+) {
     private var activeVideoId: String = ""
     private val skippedUuids = HashSet<String>()
     private var lastSkipElapsedMs: Long = 0L
@@ -21,7 +23,7 @@ class SponsorBlockController {
 
     fun markSkipped(uuid: String) {
         skippedUuids.add(uuid)
-        lastSkipElapsedMs = SystemClock.elapsedRealtime()
+        lastSkipElapsedMs = elapsedMsProvider()
     }
 
     fun findSkipCandidate(
@@ -35,15 +37,23 @@ class SponsorBlockController {
         if (videoId != activeVideoId) {
             resetForVideo(videoId)
         }
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastSkipElapsedMs < AppConfig.SPONSORBLOCK_SKIP_COOLDOWN_MS) {
+        val now = elapsedMsProvider()
+        if (lastSkipElapsedMs > 0L && now - lastSkipElapsedMs < AppConfig.SPONSORBLOCK_SKIP_COOLDOWN_MS) {
             return null
         }
         val hit = segments.firstOrNull { seg ->
-            seg.uuid !in skippedUuids &&
-                positionMs in seg.startMs until (seg.endMs - 300L)
+            isAutoSkippable(seg, positionMs) && seg.uuid !in skippedUuids
         } ?: return null
         markSkipped(hit.uuid)
         return hit
+    }
+
+    companion object {
+        const val CATEGORY_HIGHLIGHT = "poi_highlight"
+
+        fun isAutoSkippable(segment: SponsorSegment, positionMs: Long): Boolean {
+            if (segment.category == CATEGORY_HIGHLIGHT) return false
+            return positionMs in segment.startMs until (segment.endMs - 300L)
+        }
     }
 }

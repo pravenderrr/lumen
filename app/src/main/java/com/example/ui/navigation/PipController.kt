@@ -50,31 +50,53 @@ class PipController(
         sourceRect = rect
     }
 
-    fun updateParams(autoEnter: Boolean, isPlaying: Boolean) {
+    fun updateParams(
+        autoEnter: Boolean,
+        isPlaying: Boolean,
+        videoWidth: Int = 0,
+        videoHeight: Int = 0,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
-                buildParams(autoEnter, isPlaying)?.let { activity.setPictureInPictureParams(it) }
+                buildParams(autoEnter, isPlaying, videoWidth, videoHeight)?.let {
+                    activity.setPictureInPictureParams(it)
+                }
             }
         }
     }
 
-    fun enterPipSafely(isPlaying: Boolean) {
+    fun enterPipSafely(
+        isPlaying: Boolean,
+        videoWidth: Int = 0,
+        videoHeight: Int = 0,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             onTransitioningChanged(true)
-            runCatching {
-                buildParams(autoEnter = isPlaying, isPlaying = isPlaying)?.let {
-                    activity.enterPictureInPictureMode(it)
-                }
-            }.onFailure {
+            val entered = runCatching {
+                val params = buildParams(
+                    autoEnter = isPlaying,
+                    isPlaying = isPlaying,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight,
+                ) ?: return@runCatching false
+                activity.enterPictureInPictureMode(params)
+            }.getOrDefault(false)
+            if (!entered) {
                 onTransitioningChanged(false)
             }
         }
     }
 
-    private fun buildParams(autoEnter: Boolean, isPlaying: Boolean): PictureInPictureParams? {
+    private fun buildParams(
+        autoEnter: Boolean,
+        isPlaying: Boolean,
+        videoWidth: Int,
+        videoHeight: Int,
+    ): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val (num, den) = computeClampedAspectRatioPair(videoWidth, videoHeight)
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
+            .setAspectRatio(Rational(num, den))
             .setActions(
                 listOf(
                     pipAction(PIP_CMD_PREV, "Previous", android.R.drawable.ic_media_previous),
@@ -110,5 +132,23 @@ class PipController(
         private const val PIP_CMD_PREV = 1
         private const val PIP_CMD_PLAY_PAUSE = 2
         private const val PIP_CMD_NEXT = 3
+
+        const val MIN_PIP_ASPECT_RATIO = 419f / 1000f
+        const val MAX_PIP_ASPECT_RATIO = 239f / 100f
+
+        /**
+         * Returns a Rational (numerator to denominator) clamped strictly within Android's
+         * supported PiP bounds (0.418410..2.39), defaulting to 16:9 when dimensions are unknown.
+         */
+        fun computeClampedAspectRatioPair(width: Int, height: Int): Pair<Int, Int> {
+            if (width <= 0 || height <= 0) return 16 to 9
+            val ratio = width.toFloat() / height.toFloat()
+            if (!ratio.isFinite() || ratio <= 0f) return 16 to 9
+            return when {
+                ratio < MIN_PIP_ASPECT_RATIO -> 419 to 1000
+                ratio > MAX_PIP_ASPECT_RATIO -> 239 to 100
+                else -> (ratio * 1000f).toInt().coerceIn(419, 2390) to 1000
+            }
+        }
     }
 }

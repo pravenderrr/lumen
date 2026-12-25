@@ -126,6 +126,7 @@ fun sponsorSegmentColor(category: String): Color = when (category) {
     "outro" -> OutroColor
     "selfpromo" -> SelfPromoColor
     "interaction" -> InteractionColor
+    "poi_highlight" -> HighlightColor
     else -> FillerColor
 }
 

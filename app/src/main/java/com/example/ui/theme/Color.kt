@@ -35,6 +35,7 @@ val OutroColor = Color(0xFF5E5CE6)
 val SelfPromoColor = Color(0xFFFFD60A)
 val InteractionColor = Color(0xFFFF375F)
 val FillerColor = Color(0xFFBF5AF2)
+val HighlightColor = Color(0xFFFF9F0A)
 
 // Group Grid Card Accent Palette (OLED Dark & High-Contrast Light)
 val GroupCrimsonDark = Color(0xFFFF4D6D)

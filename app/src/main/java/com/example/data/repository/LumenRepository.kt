@@ -113,6 +113,8 @@ class LumenRepository(private val dao: LumenDao) {
         }
     }
 
+    suspend fun getLikedChannelIds(): List<String> = dao.getLikedChannelIds()
+
     val watchLater: Flow<List<VideoItem>> = dao.observeWatchLater().map { list ->
         list.map {
             VideoItem(

@@ -49,6 +49,7 @@ data class AppPreferences(
     val downloadFolderLabel: String = "App Storage (Default)",
     val countryCode: String = AppConfig.DEFAULT_COUNTRY_CODE,
     val backgroundAudioMode: Boolean = AppConfig.DEFAULT_BACKGROUND_AUDIO_MODE,
+    val pipEnabled: Boolean = AppConfig.DEFAULT_PIP_ENABLED,
     val pauseWatchHistory: Boolean = false,
     val sortPreferences: Map<String, SortPreference> = emptyMap(),
     val pinnedDownloadedPlaylistIds: Set<String> = emptySet(),
@@ -90,6 +91,7 @@ class PreferencesManager(private val context: Context) {
         val DOWNLOAD_FOLDER_LABEL = stringPreferencesKey("download_folder_label")
         val COUNTRY_CODE = stringPreferencesKey("country_code")
         val BACKGROUND_AUDIO_MODE = booleanPreferencesKey("background_audio_mode")
+        val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         val PAUSE_WATCH_HISTORY = booleanPreferencesKey("pause_watch_history")
         val SORT_PREFERENCES = stringPreferencesKey("sort_preferences_v1")
         val PINNED_DOWNLOADED_PLAYLIST_IDS = stringSetPreferencesKey("pinned_downloaded_playlist_ids")
@@ -135,6 +137,7 @@ class PreferencesManager(private val context: Context) {
             downloadFolderLabel = p[Keys.DOWNLOAD_FOLDER_LABEL] ?: "App Storage (Default)",
             countryCode = p[Keys.COUNTRY_CODE] ?: AppConfig.DEFAULT_COUNTRY_CODE,
             backgroundAudioMode = p[Keys.BACKGROUND_AUDIO_MODE] ?: AppConfig.DEFAULT_BACKGROUND_AUDIO_MODE,
+            pipEnabled = p[Keys.PIP_ENABLED] ?: AppConfig.DEFAULT_PIP_ENABLED,
             pauseWatchHistory = p[Keys.PAUSE_WATCH_HISTORY] ?: false,
             sortPreferences = decodeSortMap(p[Keys.SORT_PREFERENCES].orEmpty()),
             pinnedDownloadedPlaylistIds = p[Keys.PINNED_DOWNLOADED_PLAYLIST_IDS] ?: emptySet(),
@@ -178,6 +181,7 @@ class PreferencesManager(private val context: Context) {
     suspend fun setCollectionViewMode(mode: CollectionViewMode) = context.lumenDataStore.edit { it[Keys.COLLECTION_VIEW_MODE] = mode.name }
     suspend fun setCountryCode(code: String) = context.lumenDataStore.edit { it[Keys.COUNTRY_CODE] = code }
     suspend fun setBackgroundAudioMode(enabled: Boolean) = context.lumenDataStore.edit { it[Keys.BACKGROUND_AUDIO_MODE] = enabled }
+    suspend fun setPipEnabled(enabled: Boolean) = context.lumenDataStore.edit { it[Keys.PIP_ENABLED] = enabled }
     suspend fun setPauseWatchHistory(enabled: Boolean) = context.lumenDataStore.edit { it[Keys.PAUSE_WATCH_HISTORY] = enabled }
     suspend fun setRememberVideoPosition(enabled: Boolean) = context.lumenDataStore.edit { it[Keys.REMEMBER_VIDEO_POSITION] = enabled }
     suspend fun setSubsFeedSortBackfillDone(done: Boolean) = context.lumenDataStore.edit { it[Keys.SUBS_FEED_SORT_BACKFILL_DONE] = done }
@@ -208,6 +212,7 @@ class PreferencesManager(private val context: Context) {
             it[Keys.AUTOPLAY_NEXT_VIDEO] = AppConfig.DEFAULT_AUTOPLAY_NEXT_VIDEO
             it[Keys.REMEMBER_VIDEO_POSITION] = AppConfig.DEFAULT_REMEMBER_VIDEO_POSITION
             it[Keys.BACKGROUND_AUDIO_MODE] = AppConfig.DEFAULT_BACKGROUND_AUDIO_MODE
+            it[Keys.PIP_ENABLED] = AppConfig.DEFAULT_PIP_ENABLED
             it[Keys.SKIP_SILENCE] = AppConfig.DEFAULT_SKIP_SILENCE
             it[Keys.LOUDNESS_NORM] = AppConfig.DEFAULT_LOUDNESS_NORM
         }

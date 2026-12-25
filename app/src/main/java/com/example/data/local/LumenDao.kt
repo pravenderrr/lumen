@@ -212,6 +212,9 @@ interface LumenDao {
     @Query("SELECT * FROM liked_videos ORDER BY likedAt DESC")
     suspend fun getAllLikedVideos(): List<LikedVideoEntity>
 
+    @Query("SELECT DISTINCT channelId FROM liked_videos WHERE channelId != ''")
+    suspend fun getLikedChannelIds(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertLikedIgnore(items: List<LikedVideoEntity>)
 

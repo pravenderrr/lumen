@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -78,10 +81,14 @@ import com.example.domain.ExportSelection
 import com.example.model.CaptionTextSize
 import com.example.model.DefaultAudioMode
 import com.example.model.DefaultCaptionsMode
+import com.example.model.FormatUtils
 import com.example.model.FullscreenResizeMode
 import com.example.model.ThemeMode
 import com.example.ui.components.ExportBackupDialog
+import com.example.ui.theme.IntroColor
 import com.example.ui.theme.LocalLumenExtras
+import com.example.ui.theme.SponsorColor
+import com.example.ui.viewmodel.StorageUsageSummary
 
 private val TRENDING_REGION_CODES = listOf("US", "GB", "CA", "AU", "IN", "DE", "JP")
 
@@ -124,7 +131,11 @@ fun SettingsScreen(
     onDefaultFullscreenResizeModeChange: (FullscreenResizeMode) -> Unit = {},
     onAutoplayNextVideoChange: (Boolean) -> Unit = {},
     onBackgroundAudioModeChange: (Boolean) -> Unit = {},
+    onPipEnabledChange: (Boolean) -> Unit = {},
     onResetPlaybackDefaults: () -> Unit = {},
+    storageUsage: StorageUsageSummary = StorageUsageSummary(),
+    onClearStreamCache: () -> Unit = {},
+    onClearImageCache: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -416,6 +427,22 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("background_audio_mode_switch"),
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Picture-in-Picture (PiP)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Continue watching in a floating window when leaving the app",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = prefs.pipEnabled,
+                            onCheckedChange = onPipEnabledChange,
+                            modifier = Modifier.testTag("pip_enabled_switch"),
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -552,6 +579,14 @@ fun SettingsScreen(
                         Text("Organize Existing Downloads")
                     }
                 }
+            }
+
+            item(key = "set_storage_cache") {
+                StorageCacheDashboardCard(
+                    usage = storageUsage,
+                    onClearStreamCache = onClearStreamCache,
+                    onClearImageCache = onClearImageCache,
+                )
             }
 
             item(key = "set_backup") {
@@ -796,5 +831,167 @@ private fun SettingsSectionCard(
             )
             content()
         }
+    }
+}
+
+@Composable
+private fun StorageCacheDashboardCard(
+    usage: StorageUsageSummary,
+    onClearStreamCache: () -> Unit,
+    onClearImageCache: () -> Unit,
+) {
+    val streamColor = MaterialTheme.colorScheme.primary
+    val imageColor = IntroColor
+    val downloadsColor = SponsorColor
+    val total = usage.totalBytes.coerceAtLeast(1L)
+    val hasAny = usage.totalBytes > 0L
+
+    SettingsSectionCard(title = "Storage & Cache") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (usage.isLoading) "Calculating storage…" else "Total managed storage",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = FormatUtils.formatBytes(usage.totalBytes),
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        // Compact segmented visual breakdown bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            if (hasAny) {
+                val streamFraction = (usage.streamCacheBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                val imageFraction = (usage.imageCacheBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                val dlFraction = (usage.downloadsBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                if (streamFraction > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(streamFraction)
+                            .height(10.dp)
+                            .background(streamColor),
+                    )
+                }
+                if (imageFraction > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(imageFraction)
+                            .height(10.dp)
+                            .background(imageColor),
+                    )
+                }
+                if (dlFraction > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(dlFraction)
+                            .height(10.dp)
+                            .background(downloadsColor),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        StorageBreakdownRow(
+            color = streamColor,
+            label = "Stream Cache",
+            value = "${FormatUtils.formatBytes(usage.streamCacheBytes)} / ${FormatUtils.formatBytes(AppConfig.STREAMING_CACHE_MAX_BYTES)}",
+        )
+        StorageBreakdownRow(
+            color = imageColor,
+            label = "Image Cache",
+            value = "${FormatUtils.formatBytes(usage.imageCacheBytes)} / ${FormatUtils.formatBytes(AppConfig.IMAGE_CACHE_MAX_BYTES)}",
+        )
+        StorageBreakdownRow(
+            color = downloadsColor,
+            label = "Offline Downloads",
+            value = FormatUtils.formatBytes(usage.downloadsBytes),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = onClearStreamCache,
+                enabled = !usage.isClearingStreamCache && usage.streamCacheBytes > 0L,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("clear_stream_cache_button"),
+            ) {
+                Text(
+                    text = if (usage.isClearingStreamCache) "Clearing…" else "Clear Stream Cache",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OutlinedButton(
+                onClick = onClearImageCache,
+                enabled = !usage.isClearingImageCache && usage.imageCacheBytes > 0L,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("clear_image_cache_button"),
+            ) {
+                Text(
+                    text = if (usage.isClearingImageCache) "Clearing…" else "Clear Image Cache",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = "Clearing cache never removes offline downloads, playlists, or watch history.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun StorageBreakdownRow(
+    color: Color,
+    label: String,
+    value: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

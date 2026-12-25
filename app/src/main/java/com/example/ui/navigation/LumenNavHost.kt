@@ -159,6 +159,7 @@ fun LumenAppShell(
     val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
     val lastCrashReport by viewModel.lastCrashReport.collectAsStateWithLifecycle()
     val organizerState by viewModel.organizerState.collectAsStateWithLifecycle()
+    val storageUsage by viewModel.storageUsage.collectAsStateWithLifecycle()
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
     val undoEvent by viewModel.undoEvent.collectAsStateWithLifecycle()
     val vmSubscribeBanner by viewModel.subscribeBannerEvent.collectAsStateWithLifecycle()
@@ -507,6 +508,9 @@ fun LumenAppShell(
                     )
                 }
                 DetailRoute.Settings -> {
+                    LaunchedEffect(Unit) {
+                        viewModel.refreshStorageUsage()
+                    }
                     SettingsScreen(
                         prefs = prefs,
                         lastCrashReport = lastCrashReport.orEmpty(),
@@ -547,7 +551,11 @@ fun LumenAppShell(
                         onDefaultFullscreenResizeModeChange = { viewModel.setDefaultFullscreenResizeMode(it) },
                         onAutoplayNextVideoChange = { viewModel.setAutoplayNextVideo(it) },
                         onBackgroundAudioModeChange = { viewModel.setBackgroundAudioMode(it) },
+                        onPipEnabledChange = { viewModel.setPipEnabled(it) },
                         onResetPlaybackDefaults = { viewModel.resetPlaybackDefaults() },
+                        storageUsage = storageUsage,
+                        onClearStreamCache = { viewModel.clearStreamCache() },
+                        onClearImageCache = { viewModel.clearImageCache() },
                     )
                 }
                 DetailRoute.Search -> {

@@ -18,6 +18,7 @@ object AppConfig {
     const val DEFAULT_DOUBLE_TAP_SEEK_SECONDS = 10
     const val DEFAULT_AUTOPLAY_NEXT_VIDEO = true
     const val DEFAULT_BACKGROUND_AUDIO_MODE = false
+    const val DEFAULT_PIP_ENABLED = false
 
     val STREAMING_QUALITY_OPTIONS: List<String> = listOf(
         "Auto", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p", "Audio Only",
@@ -54,6 +55,7 @@ object AppConfig {
     // Preload & Caching
     const val UPCOMING_PRELOAD_COUNT = 3
     const val STREAMING_CACHE_MAX_BYTES: Long = 400L * 1024L * 1024L // 400 MB
+    const val IMAGE_CACHE_MAX_BYTES: Long = 120L * 1024L * 1024L // 120 MB
     const val NOTIFICATION_ARTWORK_MAX_BYTES = 256 * 1024 // 256 KB Binder-safe limit
     const val NOTIFICATION_ARTWORK_MAX_DIMENSION = 512
 
@@ -130,6 +132,7 @@ object AppConfig {
         "music_offtopic",
         "preview",
         "filler",
+        "poi_highlight",
     )
 
     // Network & Rate Limiting
