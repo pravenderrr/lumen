@@ -8,8 +8,10 @@ import com.example.data.local.DislikedVideoEntity
 import com.example.data.local.DownloadEntity
 import com.example.data.local.LikedVideoEntity
 import com.example.data.local.LumenDao
+import com.example.data.local.PlaylistBatchAddResult
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistItemEntity
+import com.example.data.local.PlaylistMoveSnapshot
 import com.example.data.local.SearchHistoryEntity
 import com.example.data.local.SubscriptionEntity
 import com.example.data.local.WatchHistoryEntity
@@ -504,8 +506,57 @@ class LumenRepository(private val dao: LumenDao) {
     }
 
     suspend fun batchAddToPlaylist(playlistId: String, videos: List<VideoItem>) = withContext(Dispatchers.IO) {
-        videos.forEach { addVideoToPlaylist(playlistId, it) }
+        dao.addItemsToPlaylists(setOf(playlistId), videos.map { it.toPlaylistItemEntity(playlistId) })
     }
+
+    suspend fun addVideosToPlaylists(
+        targetPlaylistIds: Set<String>,
+        videos: List<VideoItem>,
+    ): PlaylistBatchAddResult = withContext(Dispatchers.IO) {
+        dao.addItemsToPlaylists(targetPlaylistIds, videos.map { it.toPlaylistItemEntity() })
+    }
+
+    suspend fun moveVideosBetweenPlaylists(
+        sourcePlaylistId: String,
+        targetPlaylistIds: Set<String>,
+        videos: List<VideoItem>,
+    ): PlaylistMoveSnapshot = withContext(Dispatchers.IO) {
+        dao.moveItemsBetweenPlaylists(
+            sourcePlaylistId = sourcePlaylistId,
+            targetPlaylistIds = targetPlaylistIds,
+            items = videos.map { it.toPlaylistItemEntity(sourcePlaylistId) },
+        )
+    }
+
+    suspend fun restoreMoveSnapshot(snapshot: PlaylistMoveSnapshot) = withContext(Dispatchers.IO) {
+        dao.restoreMoveSnapshot(snapshot)
+    }
+
+    suspend fun removeDuplicateItemsFromPlaylist(playlistId: String): Int = withContext(Dispatchers.IO) {
+        dao.removeDuplicateItemsFromPlaylist(playlistId)
+    }
+
+    suspend fun mergePlaylists(
+        sourcePlaylistIds: Set<String>,
+        targetPlaylistId: String,
+        deleteSources: Boolean = false,
+    ): Int = withContext(Dispatchers.IO) {
+        dao.mergePlaylists(sourcePlaylistIds, targetPlaylistId, deleteSources)
+    }
+
+    private fun VideoItem.toPlaylistItemEntity(playlistId: String = ""): PlaylistItemEntity = PlaylistItemEntity(
+        playlistId = playlistId,
+        videoId = id,
+        position = 0,
+        url = url,
+        title = title,
+        channelName = channelName,
+        channelId = channelId,
+        channelUrl = channelUrl,
+        channelAvatarUrl = channelAvatarUrl,
+        thumbnailUrl = thumbnailUrl,
+        durationSeconds = durationSeconds,
+    )
 
     suspend fun batchRemoveLiked(videoIds: Set<String>) = withContext(Dispatchers.IO) {
         videoIds.forEach { dao.deleteLikedVideo(it) }

@@ -436,6 +436,179 @@ interface LumenDao {
         (rest + moved).forEachIndexed { i, it -> updatePlaylistItemPosition(playlistId, it.videoId, i) }
     }
 
+    @Query("DELETE FROM playlist_items WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistItems(playlistId: String)
+
+    @Query("UPDATE playlists SET updatedAt = :updatedAt WHERE playlistId = :playlistId")
+    suspend fun touchPlaylistUpdatedAt(playlistId: String, updatedAt: Long)
+
+    @Transaction
+    suspend fun addItemsToPlaylists(
+        targetPlaylistIds: Set<String>,
+        items: List<PlaylistItemEntity>,
+    ): PlaylistBatchAddResult {
+        if (targetPlaylistIds.isEmpty() || items.isEmpty()) {
+            return PlaylistBatchAddResult(addedTotal = 0, skippedDuplicates = 0, targetPlaylistCount = 0)
+        }
+        val uniqueItems = items.distinctBy { it.videoId }
+        val now = System.currentTimeMillis()
+        var addedTotal = 0
+        var skipped = 0
+        for (targetId in targetPlaylistIds) {
+            val existingIds = getPlaylistItems(targetId).map { it.videoId }.toSet()
+            val toInsert = uniqueItems.filterNot { it.videoId in existingIds }
+            skipped += uniqueItems.size - toInsert.size
+            if (toInsert.isNotEmpty()) {
+                val nextPos = getMaxPlaylistPosition(targetId) + 1
+                upsertPlaylistItems(
+                    toInsert.mapIndexed { idx, item ->
+                        item.copy(playlistId = targetId, position = nextPos + idx, addedAt = now)
+                    },
+                )
+                val firstThumb = toInsert.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl.orEmpty()
+                updatePlaylistCoverIfEmpty(targetId, firstThumb, now)
+                addedTotal += toInsert.size
+            }
+        }
+        return PlaylistBatchAddResult(
+            addedTotal = addedTotal,
+            skippedDuplicates = skipped,
+            targetPlaylistCount = targetPlaylistIds.size,
+        )
+    }
+
+    @Transaction
+    suspend fun moveItemsBetweenPlaylists(
+        sourcePlaylistId: String,
+        targetPlaylistIds: Set<String>,
+        items: List<PlaylistItemEntity>,
+    ): PlaylistMoveSnapshot {
+        if (targetPlaylistIds.isEmpty() || items.isEmpty()) {
+            return PlaylistMoveSnapshot(
+                sourcePlaylistId = sourcePlaylistId,
+                removedSourceItems = emptyList(),
+                insertedTargetRefs = emptyList(),
+                copiedCount = 0,
+                targetPlaylistCount = 0,
+            )
+        }
+        val uniqueItems = items.distinctBy { it.videoId }
+        val movedVideoIds = uniqueItems.map { it.videoId }.toSet()
+        val keepInSource = sourcePlaylistId in targetPlaylistIds
+        val sourceItems = getPlaylistItems(sourcePlaylistId)
+        val removedSourceItems = if (keepInSource) emptyList() else sourceItems.filter { it.videoId in movedVideoIds }
+        val now = System.currentTimeMillis()
+        val insertedRefs = mutableListOf<InsertedPlaylistItemRef>()
+
+        for (targetId in targetPlaylistIds) {
+            if (targetId == sourcePlaylistId) continue
+            val existingIds = getPlaylistItems(targetId).map { it.videoId }.toSet()
+            val toInsert = uniqueItems.filterNot { it.videoId in existingIds }
+            if (toInsert.isNotEmpty()) {
+                val nextPos = getMaxPlaylistPosition(targetId) + 1
+                upsertPlaylistItems(
+                    toInsert.mapIndexed { idx, item ->
+                        item.copy(playlistId = targetId, position = nextPos + idx, addedAt = now)
+                    },
+                )
+                val firstThumb = toInsert.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl.orEmpty()
+                updatePlaylistCoverIfEmpty(targetId, firstThumb, now)
+                toInsert.forEach { insertedRefs += InsertedPlaylistItemRef(targetId, it.videoId) }
+            }
+        }
+
+        if (!keepInSource && removedSourceItems.isNotEmpty()) {
+            removedSourceItems.forEach { deletePlaylistItem(sourcePlaylistId, it.videoId) }
+            val remaining = getPlaylistItems(sourcePlaylistId)
+            remaining.forEachIndexed { idx, entry ->
+                if (entry.position != idx) {
+                    updatePlaylistItemPosition(sourcePlaylistId, entry.videoId, idx)
+                }
+            }
+            touchPlaylistUpdatedAt(sourcePlaylistId, now)
+        }
+
+        return PlaylistMoveSnapshot(
+            sourcePlaylistId = sourcePlaylistId,
+            removedSourceItems = removedSourceItems,
+            insertedTargetRefs = insertedRefs,
+            copiedCount = insertedRefs.size,
+            targetPlaylistCount = targetPlaylistIds.size,
+        )
+    }
+
+    @Transaction
+    suspend fun restoreMoveSnapshot(snapshot: PlaylistMoveSnapshot) {
+        val now = System.currentTimeMillis()
+        val affectedTargets = snapshot.insertedTargetRefs.map { it.playlistId }.toSet()
+        snapshot.insertedTargetRefs.forEach { ref ->
+            deletePlaylistItem(ref.playlistId, ref.videoId)
+        }
+        affectedTargets.forEach { targetId ->
+            val remaining = getPlaylistItems(targetId)
+            remaining.forEachIndexed { idx, entry ->
+                if (entry.position != idx) {
+                    updatePlaylistItemPosition(targetId, entry.videoId, idx)
+                }
+            }
+            touchPlaylistUpdatedAt(targetId, now)
+        }
+        if (snapshot.removedSourceItems.isNotEmpty()) {
+            val restoredIds = snapshot.removedSourceItems.map { it.videoId }.toSet()
+            val current = getPlaylistItems(snapshot.sourcePlaylistId)
+                .filterNot { it.videoId in restoredIds }
+                .toMutableList()
+            snapshot.removedSourceItems
+                .sortedBy { it.position }
+                .forEach { item ->
+                    val insertIdx = item.position.coerceIn(0, current.size)
+                    current.add(insertIdx, item)
+                }
+            upsertPlaylistItems(current.mapIndexed { idx, entry -> entry.copy(position = idx) })
+            touchPlaylistUpdatedAt(snapshot.sourcePlaylistId, now)
+        }
+    }
+
+    @Transaction
+    suspend fun removeDuplicateItemsFromPlaylist(playlistId: String): Int {
+        val items = getPlaylistItems(playlistId)
+        val unique = items.distinctBy { it.videoId }
+        val removedCount = items.size - unique.size
+        val needsCompact = unique.indices.any { unique[it].position != it }
+        if (removedCount > 0) {
+            clearPlaylistItems(playlistId)
+            upsertPlaylistItems(unique.mapIndexed { idx, entry -> entry.copy(position = idx) })
+            touchPlaylistUpdatedAt(playlistId, System.currentTimeMillis())
+        } else if (needsCompact) {
+            unique.forEachIndexed { idx, entry ->
+                if (entry.position != idx) {
+                    updatePlaylistItemPosition(playlistId, entry.videoId, idx)
+                }
+            }
+            touchPlaylistUpdatedAt(playlistId, System.currentTimeMillis())
+        }
+        return removedCount
+    }
+
+    @Transaction
+    suspend fun mergePlaylists(
+        sourcePlaylistIds: Set<String>,
+        targetPlaylistId: String,
+        deleteSources: Boolean = false,
+    ): Int {
+        val distinctSources = sourcePlaylistIds.filterNot { it == targetPlaylistId }
+        if (distinctSources.isEmpty()) return 0
+        val collected = mutableListOf<PlaylistItemEntity>()
+        distinctSources.forEach { srcId ->
+            collected += getPlaylistItems(srcId)
+        }
+        val result = addItemsToPlaylists(setOf(targetPlaylistId), collected)
+        if (deleteSources) {
+            distinctSources.forEach { deletePlaylist(it) }
+        }
+        return result.addedTotal
+    }
+
     // --- Downloads ---
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeDownloads(): Flow<List<DownloadEntity>>
@@ -580,3 +753,23 @@ interface LumenDao {
         }
     }
 }
+
+data class InsertedPlaylistItemRef(
+    val playlistId: String,
+    val videoId: String,
+)
+
+data class PlaylistMoveSnapshot(
+    val sourcePlaylistId: String,
+    val removedSourceItems: List<PlaylistItemEntity>,
+    val insertedTargetRefs: List<InsertedPlaylistItemRef>,
+    val copiedCount: Int,
+    val targetPlaylistCount: Int,
+)
+
+data class PlaylistBatchAddResult(
+    val addedTotal: Int,
+    val skippedDuplicates: Int,
+    val targetPlaylistCount: Int,
+)
+

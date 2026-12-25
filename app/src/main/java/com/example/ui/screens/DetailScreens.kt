@@ -116,6 +116,7 @@ import com.example.ui.components.OrganizeBottomSheet
 import com.example.ui.components.OrganizeButton
 import com.example.ui.components.PlaylistCoverPickerDialog
 import com.example.ui.components.PlaylistEditDialog
+import com.example.ui.components.PlaylistOrganizerSheet
 import com.example.ui.components.PrimaryActionPillButton
 import com.example.ui.components.SwipeToDismissVideoRow
 import com.example.ui.components.UnifiedVideoOverflowMenu
@@ -703,6 +704,11 @@ fun PlaylistDetailScreen(
     onMoveDownloadsToPlaylist: (Set<String>, String?, String?) -> Unit = { _, _, _ -> },
     onVerifySelectedDownloads: (Set<String>) -> Unit = {},
     onBatchDeleteDownloads: (Set<String>) -> Unit = {},
+    initialMultiSelect: Boolean = false,
+    onConsumedInitialMultiSelect: () -> Unit = {},
+    onCopyVideosToPlaylists: (Set<String>, List<VideoItem>, List<String>) -> Unit = { _, _, _ -> },
+    onMoveVideosBetweenPlaylists: (String, Set<String>, List<VideoItem>, List<String>) -> Unit = { _, _, _, _ -> },
+    onCreatePlaylistInline: (String, (String) -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val pl = state.playlist
@@ -723,6 +729,15 @@ fun PlaylistDetailScreen(
     var playlistPickerTargets by remember { mutableStateOf<List<VideoItem>?>(null) }
 
     val listState = rememberLazyListState()
+
+    LaunchedEffect(initialMultiSelect) {
+        if (initialMultiSelect) {
+            isReorderMode = false
+            isMultiSelectMode = true
+            selectedIds = emptySet()
+            onConsumedInitialMultiSelect()
+        }
+    }
 
     BackHandler(enabled = (isMultiSelectMode || isReorderMode) && !isPlayerCoveringScreen) {
         isMultiSelectMode = false
@@ -806,6 +821,17 @@ fun PlaylistDetailScreen(
                                     expanded = showHeaderOverflow,
                                     onDismissRequest = { showHeaderOverflow = false },
                                 ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Select & Organize Videos") },
+                                        leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
+                                        onClick = {
+                                            showHeaderOverflow = false
+                                            isReorderMode = false
+                                            isMultiSelectMode = true
+                                            selectedIds = emptySet()
+                                        },
+                                    )
+                                    HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Rename / Edit Description") },
                                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
@@ -1166,11 +1192,20 @@ fun PlaylistDetailScreen(
 
         if (isMultiSelectMode) {
             val selectedVideos = visibleVideos.filter { it.id in selectedIds }
+            val allVisibleSelected = visibleVideos.isNotEmpty() && selectedIds.size == visibleVideos.size
             BatchActionBar(
                 selectedCount = selectedIds.size,
+                allSelected = allVisibleSelected,
+                onToggleSelectAll = {
+                    selectedIds = if (allVisibleSelected) emptySet()
+                    else visibleVideos.map { it.id }.toSet()
+                },
                 actions = if (pl != null && pl.isDownloaded) {
                     listOf(
-                        BatchAction("Move", Icons.Outlined.DriveFileMove) {
+                        BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
+                            playlistPickerTargets = selectedVideos
+                        },
+                        BatchAction("Folder", Icons.Outlined.DriveFileMove) {
                             showMoveDownloadsDialog = true
                         },
                         BatchAction("Queue", Icons.Outlined.PlaylistPlay) {
@@ -1194,7 +1229,7 @@ fun PlaylistDetailScreen(
                 } else {
                     buildList {
                         add(
-                            BatchAction("Playlist", Icons.Outlined.PlaylistAdd) {
+                            BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
                                 playlistPickerTargets = selectedVideos
                             },
                         )
@@ -1289,6 +1324,7 @@ fun PlaylistDetailScreen(
             isReorderMode = isReorderMode,
             onToggleReorderMode = { isReorderMode = !isReorderMode },
             showMultiSelectToggle = state.videos.isNotEmpty(),
+            multiSelectLabel = "Select & Organize Videos",
             onEnterMultiSelect = {
                 isReorderMode = false
                 isMultiSelectMode = true
@@ -1315,30 +1351,27 @@ fun PlaylistDetailScreen(
     }
 
     playlistPickerTargets?.let { targets ->
-        val isSingle = targets.size == 1
-        val memberIds = if (isSingle) playlistMembershipByVideo[targets.first().id].orEmpty() else emptySet()
-        MultiPlaylistPickerSheet(
-            title = if (isSingle) "Save to Playlist" else "Add ${targets.size} to Playlist",
+        val isLocalEditableSource = pl != null && pl.isLocal && !pl.isDownloaded
+        PlaylistOrganizerSheet(
+            videos = targets,
             playlists = playlists,
-            containingPlaylistIds = memberIds,
-            onToggleMembership = { targetPl, add ->
-                if (isSingle) {
-                    onToggleVideoInPlaylist(targetPl.id, targetPl.name, targets.first(), add)
-                } else {
-                    onBatchAddToPlaylist(targetPl.id, targetPl.name, targets)
-                    playlistPickerTargets = null
-                    isMultiSelectMode = false
-                    selectedIds = emptySet()
-                }
+            playlistMembershipByVideo = playlistMembershipByVideo,
+            sourcePlaylistId = if (pl != null && !pl.isDownloaded) pl.id else null,
+            sourcePlaylistName = pl?.name,
+            isSourceLocalEditable = isLocalEditableSource,
+            onConfirmCopy = { targetIds, targetNames ->
+                onCopyVideosToPlaylists(targetIds, targets, targetNames)
+                playlistPickerTargets = null
+                isMultiSelectMode = false
+                selectedIds = emptySet()
             },
-            onCreateAndAdd = { name ->
-                onCreatePlaylistWithVideos(name, "", targets)
-                if (!isSingle) {
-                    playlistPickerTargets = null
-                    isMultiSelectMode = false
-                    selectedIds = emptySet()
-                }
+            onConfirmMove = { sourceId, targetIds, targetNames ->
+                onMoveVideosBetweenPlaylists(sourceId, targetIds, targets, targetNames)
+                playlistPickerTargets = null
+                isMultiSelectMode = false
+                selectedIds = emptySet()
             },
+            onCreatePlaylist = onCreatePlaylistInline,
             onDismiss = { playlistPickerTargets = null },
         )
     }

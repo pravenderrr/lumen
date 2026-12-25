@@ -215,8 +215,11 @@ fun MultiSelectTopBar(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onToggleSelectAll) {
-                Text(if (allSelected) "Clear" else "Select All")
+            TextButton(
+                onClick = onToggleSelectAll,
+                modifier = Modifier.testTag("multiselect_select_all_button"),
+            ) {
+                Text(if (allSelected) "Deselect All" else "Select All")
             }
             TextButton(onClick = onDone) {
                 Text("Done", color = MaterialTheme.colorScheme.primary)

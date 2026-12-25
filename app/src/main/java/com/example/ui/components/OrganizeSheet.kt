@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -122,6 +123,7 @@ fun OrganizeBottomSheet(
     isReorderMode: Boolean = false,
     onToggleReorderMode: (() -> Unit)? = null,
     showMultiSelectToggle: Boolean = false,
+    multiSelectLabel: String = "Select Multiple",
     onEnterMultiSelect: (() -> Unit)? = null,
     showDirectionToggle: Boolean = true,
     extraActionLabel: String? = null,
@@ -303,7 +305,7 @@ fun OrganizeBottomSheet(
                 if (showMultiSelectToggle && onEnterMultiSelect != null) {
                     OrganizeActionRow(
                         icon = Icons.Outlined.CheckBox,
-                        label = "Select Multiple",
+                        label = multiSelectLabel,
                         active = false,
                         onClick = {
                             onEnterMultiSelect()
@@ -392,8 +394,11 @@ fun BatchActionBar(
     actions: List<BatchAction>,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    allSelected: Boolean = false,
+    onToggleSelectAll: (() -> Unit)? = null,
 ) {
     val extras = LocalLumenExtras.current
+    val useHorizontalScroll = actions.size > 4
     AnimatedVisibility(
         visible = true,
         enter = slideInVertically(
@@ -440,15 +445,38 @@ fun BatchActionBar(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    TextButton(onClick = onCancel) {
-                        Text("Cancel")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onToggleSelectAll != null) {
+                            TextButton(
+                                onClick = onToggleSelectAll,
+                                modifier = Modifier.testTag("batch_select_all_button"),
+                            ) {
+                                Text(if (allSelected) "Deselect All" else "Select All")
+                            }
+                        }
+                        TextButton(onClick = onCancel) {
+                            Text("Cancel")
+                        }
                     }
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = if (useHorizontalScroll) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     actions.forEach { action ->
+                        val chipModifier = if (useHorizontalScroll) {
+                            Modifier.heightIn(min = 48.dp)
+                        } else {
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        }
                         Surface(
                             onClick = action.onClick,
                             enabled = selectedCount > 0,
@@ -459,12 +487,13 @@ fun BatchActionBar(
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
                             border = BorderStroke(0.5.dp, extras.glassHairline),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp),
+                            modifier = chipModifier.testTag("batch_action_${action.label.lowercase().replace(" ", "_").replace("/", "_")}"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(
+                                    horizontal = if (useHorizontalScroll) 14.dp else 8.dp,
+                                    vertical = 10.dp,
+                                ),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -480,6 +509,7 @@ fun BatchActionBar(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (action.isDestructive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }

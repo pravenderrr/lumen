@@ -194,6 +194,7 @@ fun LumenAppShell(
     var globalPlaylistDownloadBatch by remember { mutableStateOf<Pair<PlaylistItem, List<VideoItem>>?>(null) }
     var assignGroupsTargetChannel by remember { mutableStateOf<ChannelItem?>(null) }
     var assignGroupsAllowCreate by remember { mutableStateOf(true) }
+    var startPlaylistMultiSelect by remember { mutableStateOf(false) }
 
     LaunchedEffect(vmSubscribeBanner) {
         vmSubscribeBanner?.let { channel ->
@@ -505,6 +506,17 @@ fun LumenAppShell(
                         },
                         onVerifySelectedDownloads = { ids -> viewModel.verifySelectedDownloads(ids) },
                         onBatchDeleteDownloads = { ids -> viewModel.batchDeleteDownloads(ids) },
+                        initialMultiSelect = startPlaylistMultiSelect,
+                        onConsumedInitialMultiSelect = { startPlaylistMultiSelect = false },
+                        onCopyVideosToPlaylists = { targetIds, vids, names ->
+                            viewModel.copyVideosToPlaylists(targetIds, vids, names)
+                        },
+                        onMoveVideosBetweenPlaylists = { sourceId, targetIds, vids, names ->
+                            viewModel.moveVideosBetweenPlaylists(sourceId, targetIds, vids, names)
+                        },
+                        onCreatePlaylistInline = { name, onCreated ->
+                            viewModel.createPlaylistInline(name, onCreated)
+                        },
                     )
                 }
                 DetailRoute.Settings -> {
@@ -786,11 +798,13 @@ fun LumenAppShell(
                                 viewModel.playbackController.playPlaylist(vids, idx, title)
                             },
                             onOpenPlaylist = { pl ->
+                                startPlaylistMultiSelect = false
                                 if (pl.isLocal) viewModel.openLocalPlaylist(pl)
                                 else viewModel.openRemotePlaylist(pl)
                                 detailRoute = DetailRoute.Playlist
                             },
                             onOpenDownloadedPlaylist = { plId, name, cover ->
+                                startPlaylistMultiSelect = false
                                 viewModel.openOfflineDownloadedPlaylist(plId, name, cover)
                                 detailRoute = DetailRoute.Playlist
                             },
@@ -828,6 +842,22 @@ fun LumenAppShell(
                             onVerifySelectedDownloads = { ids -> viewModel.verifySelectedDownloads(ids) },
                             onBatchDeleteDownloads = { ids -> viewModel.batchDeleteDownloads(ids) },
                             onToggleDownloadedPlaylistPinned = { plId, pinned -> viewModel.setDownloadedPlaylistPinned(plId, pinned) },
+                            onOpenPlaylistMultiSelect = { pl ->
+                                startPlaylistMultiSelect = true
+                                if (pl.isLocal) viewModel.openLocalPlaylist(pl)
+                                else viewModel.openRemotePlaylist(pl)
+                                detailRoute = DetailRoute.Playlist
+                            },
+                            onDuplicatePlaylist = { plId, newName -> viewModel.duplicatePlaylist(plId, newName) },
+                            onMergePlaylists = { srcIds, targetId, targetName ->
+                                viewModel.mergePlaylists(srcIds, targetId, targetName, deleteSources = false)
+                            },
+                            onCopyVideosToPlaylists = { targetIds, vids, names ->
+                                viewModel.copyVideosToPlaylists(targetIds, vids, names)
+                            },
+                            onCreatePlaylistInline = { name, onCreated ->
+                                viewModel.createPlaylistInline(name, onCreated)
+                            },
                         )
                     }
                     if (isTabExiting) {

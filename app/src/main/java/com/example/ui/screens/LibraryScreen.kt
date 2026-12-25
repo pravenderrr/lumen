@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.PlaylistAdd
@@ -108,12 +111,14 @@ import com.example.ui.components.LumenCompactVideoRow
 import com.example.ui.components.LumenNestedHeader
 import com.example.ui.components.LumenPlaylistCard
 import com.example.ui.components.LumenVideoGridItem
+import com.example.ui.components.MergePlaylistSheet
 import com.example.ui.components.MoveToPlaylistSubfolderDialog
 import com.example.ui.components.MultiPlaylistPickerSheet
 import com.example.ui.components.MultiSelectTopBar
 import com.example.ui.components.OrganizeBottomSheet
 import com.example.ui.components.OrganizeButton
 import com.example.ui.components.PlaylistEditDialog
+import com.example.ui.components.PlaylistOrganizerSheet
 import com.example.ui.components.ScopedClearHistoryDialog
 import com.example.ui.components.SwipeToDismissVideoRow
 import com.example.ui.components.UnifiedVideoOverflowMenu
@@ -178,6 +183,11 @@ fun LibraryScreen(
     onVerifySelectedDownloads: (Set<String>) -> Unit = {},
     onBatchDeleteDownloads: (Set<String>) -> Unit = {},
     onToggleDownloadedPlaylistPinned: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenPlaylistMultiSelect: (PlaylistItem) -> Unit = {},
+    onDuplicatePlaylist: (String, String) -> Unit = { _, _ -> },
+    onMergePlaylists: (Set<String>, String, String) -> Unit = { _, _, _ -> },
+    onCopyVideosToPlaylists: (Set<String>, List<VideoItem>, List<String>) -> Unit = { _, _, _ -> },
+    onCreatePlaylistInline: (String, (String) -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val extras = LocalLumenExtras.current
@@ -195,6 +205,8 @@ fun LibraryScreen(
     var selectedIds by remember(subView) { mutableStateOf(setOf<String>()) }
 
     var playlistPickerTargets by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var duplicateTargetPlaylist by remember { mutableStateOf<PlaylistItem?>(null) }
+    var mergeSourcePlaylist by remember { mutableStateOf<PlaylistItem?>(null) }
 
     BackHandler(enabled = (isMultiSelectMode || isReorderMode) && !isPlayerCoveringScreen) {
         isMultiSelectMode = false
@@ -638,18 +650,66 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(AppConfig.GRID_GUTTER_DP.dp),
                                 ) {
                                     pair.forEach { pl ->
+                                        var cardMenuExpanded by remember { mutableStateOf(false) }
                                         LumenPlaylistCard(
                                             playlist = pl,
                                             isGrid = true,
                                             onClick = { onOpenPlaylist(pl) },
                                             trailing = {
-                                                IconButton(onClick = { onTogglePinPlaylist(pl.id, !pl.isPinned) }) {
-                                                    Icon(
-                                                        imageVector = if (pl.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                                                        contentDescription = if (pl.isPinned) "Unpin playlist" else "Pin playlist",
-                                                        tint = if (pl.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
+                                                Box {
+                                                    IconButton(
+                                                        onClick = { cardMenuExpanded = true },
+                                                        modifier = Modifier.testTag("playlist_organize_menu_${pl.id}"),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.MoreVert,
+                                                            contentDescription = "Organize playlist",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                    DropdownMenu(
+                                                        expanded = cardMenuExpanded,
+                                                        onDismissRequest = { cardMenuExpanded = false },
+                                                    ) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(if (pl.isPinned) "Unpin Playlist" else "Pin Playlist") },
+                                                            leadingIcon = {
+                                                                Icon(
+                                                                    if (pl.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                                                    contentDescription = null,
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                cardMenuExpanded = false
+                                                                onTogglePinPlaylist(pl.id, !pl.isPinned)
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("Open & Select Videos") },
+                                                            leadingIcon = { Icon(Icons.Outlined.CheckBox, contentDescription = null) },
+                                                            onClick = {
+                                                                cardMenuExpanded = false
+                                                                onOpenPlaylistMultiSelect(pl)
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("Duplicate Playlist") },
+                                                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                                                            onClick = {
+                                                                cardMenuExpanded = false
+                                                                duplicateTargetPlaylist = pl
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("Merge Into Playlist...") },
+                                                            leadingIcon = { Icon(Icons.Outlined.MergeType, contentDescription = null) },
+                                                            onClick = {
+                                                                cardMenuExpanded = false
+                                                                mergeSourcePlaylist = pl
+                                                            },
+                                                        )
+                                                    }
                                                 }
                                             },
                                             modifier = Modifier.weight(1f),
@@ -660,18 +720,63 @@ fun LibraryScreen(
                             }
                         } else {
                             items(sortedPlaylists, key = { "pl_${it.id}" }) { pl ->
+                                var cardMenuExpanded by remember { mutableStateOf(false) }
                                 LumenPlaylistCard(
                                     playlist = pl,
                                     isGrid = false,
                                     onClick = { onOpenPlaylist(pl) },
                                     trailing = {
-                                        IconButton(onClick = { onTogglePinPlaylist(pl.id, !pl.isPinned) }) {
-                                            Icon(
-                                                imageVector = if (pl.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                                                contentDescription = if (pl.isPinned) "Unpin playlist" else "Pin playlist",
-                                                tint = if (pl.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { onTogglePinPlaylist(pl.id, !pl.isPinned) }) {
+                                                Icon(
+                                                    imageVector = if (pl.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                                    contentDescription = if (pl.isPinned) "Unpin playlist" else "Pin playlist",
+                                                    tint = if (pl.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            Box {
+                                                IconButton(
+                                                    onClick = { cardMenuExpanded = true },
+                                                    modifier = Modifier.testTag("playlist_organize_menu_${pl.id}"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MoreVert,
+                                                        contentDescription = "Organize playlist",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                DropdownMenu(
+                                                    expanded = cardMenuExpanded,
+                                                    onDismissRequest = { cardMenuExpanded = false },
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Open & Select Videos") },
+                                                        leadingIcon = { Icon(Icons.Outlined.CheckBox, contentDescription = null) },
+                                                        onClick = {
+                                                            cardMenuExpanded = false
+                                                            onOpenPlaylistMultiSelect(pl)
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Duplicate Playlist") },
+                                                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                                                        onClick = {
+                                                            cardMenuExpanded = false
+                                                            duplicateTargetPlaylist = pl
+                                                        },
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Merge Into Playlist...") },
+                                                        leadingIcon = { Icon(Icons.Outlined.MergeType, contentDescription = null) },
+                                                        onClick = {
+                                                            cardMenuExpanded = false
+                                                            mergeSourcePlaylist = pl
+                                                        },
+                                                    )
+                                                }
+                                            }
                                         }
                                     },
                                 )
@@ -1126,11 +1231,20 @@ fun LibraryScreen(
 
         if (isMultiSelectMode && subView != LibrarySubView.ROOT) {
             val pickedVideos = activeCollectionVideos.filter { it.id in selectedIds }
+            val allActiveSelected = activeCollectionVideos.isNotEmpty() && selectedIds.size == activeCollectionVideos.size
             BatchActionBar(
                 selectedCount = selectedIds.size,
+                allSelected = allActiveSelected,
+                onToggleSelectAll = {
+                    selectedIds = if (allActiveSelected) emptySet()
+                    else activeCollectionVideos.map { it.id }.toSet()
+                },
                 actions = if (subView == LibrarySubView.DOWNLOADS) {
                     listOf(
-                        BatchAction("Move", Icons.Outlined.DriveFileMove) {
+                        BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
+                            playlistPickerTargets = pickedVideos
+                        },
+                        BatchAction("Folder", Icons.Outlined.DriveFileMove) {
                             showMoveDownloadsDialog = true
                         },
                         BatchAction("Queue", Icons.Outlined.PlaylistPlay) {
@@ -1154,7 +1268,7 @@ fun LibraryScreen(
                 } else {
                     buildList {
                         add(
-                            BatchAction("Playlist", Icons.Outlined.PlaylistAdd) {
+                            BatchAction("Add / Move", Icons.Outlined.PlaylistAdd) {
                                 playlistPickerTargets = pickedVideos
                             },
                         )
@@ -1291,31 +1405,51 @@ fun LibraryScreen(
     }
 
     playlistPickerTargets?.let { targets ->
-        val isSingle = targets.size == 1
-        val memberIds = if (isSingle) playlistMembershipByVideo[targets.first().id].orEmpty() else emptySet()
-        MultiPlaylistPickerSheet(
-            title = if (isSingle) "Save to Playlist" else "Add ${targets.size} to Playlist",
+        val sourceLabel = when (subView) {
+            LibrarySubView.WATCH_LATER -> "Watch Later"
+            LibrarySubView.LIKED -> "Liked Videos"
+            LibrarySubView.HISTORY -> "Watch History"
+            LibrarySubView.DOWNLOADS -> "Downloads"
+            LibrarySubView.ROOT -> null
+        }
+        PlaylistOrganizerSheet(
+            videos = targets,
             playlists = playlists,
-            containingPlaylistIds = memberIds,
-            onToggleMembership = { pl, add ->
-                if (isSingle) {
-                    onToggleVideoInPlaylist(pl.id, pl.name, targets.first(), add)
-                } else {
-                    onBatchAddToPlaylist(pl.id, pl.name, targets)
-                    playlistPickerTargets = null
-                    isMultiSelectMode = false
-                    selectedIds = emptySet()
-                }
+            playlistMembershipByVideo = playlistMembershipByVideo,
+            sourcePlaylistId = null,
+            sourcePlaylistName = sourceLabel,
+            isSourceLocalEditable = false,
+            onConfirmCopy = { targetIds, targetNames ->
+                onCopyVideosToPlaylists(targetIds, targets, targetNames)
+                playlistPickerTargets = null
+                isMultiSelectMode = false
+                selectedIds = emptySet()
             },
-            onCreateAndAdd = { name ->
-                onCreatePlaylist(name, "", targets)
-                if (!isSingle) {
-                    playlistPickerTargets = null
-                    isMultiSelectMode = false
-                    selectedIds = emptySet()
-                }
-            },
+            onConfirmMove = { _, _, _ -> },
+            onCreatePlaylist = onCreatePlaylistInline,
             onDismiss = { playlistPickerTargets = null },
+        )
+    }
+
+    duplicateTargetPlaylist?.let { src ->
+        PlaylistEditDialog(
+            dialogTitle = "Duplicate Playlist",
+            confirmLabel = "Duplicate",
+            initialName = "${src.name} (Copy)",
+            initialDescription = src.description,
+            onConfirm = { name, _ -> onDuplicatePlaylist(src.id, name) },
+            onDismiss = { duplicateTargetPlaylist = null },
+        )
+    }
+
+    mergeSourcePlaylist?.let { src ->
+        MergePlaylistSheet(
+            sourcePlaylist = src,
+            playlists = playlists,
+            onConfirmMerge = { target ->
+                onMergePlaylists(setOf(src.id), target.id, target.name)
+            },
+            onDismiss = { mergeSourcePlaylist = null },
         )
     }
 

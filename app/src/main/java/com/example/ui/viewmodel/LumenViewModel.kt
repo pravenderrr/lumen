@@ -1337,9 +1337,158 @@ class LumenViewModel(
     }
 
     fun batchAddToPlaylist(playlistId: String, playlistName: String, videos: List<VideoItem>) {
+        copyVideosToPlaylists(setOf(playlistId), videos, listOf(playlistName))
+    }
+
+    fun copyVideosToPlaylists(
+        targetPlaylistIds: Set<String>,
+        videos: List<VideoItem>,
+        targetNames: List<String> = emptyList(),
+    ) {
+        if (targetPlaylistIds.isEmpty() || videos.isEmpty()) return
         viewModelScope.launch {
-            repo.batchAddToPlaylist(playlistId, videos)
-            showToast("Added ${videos.size} items to $playlistName")
+            val result = repo.addVideosToPlaylists(targetPlaylistIds, videos)
+            val destination = if (targetPlaylistIds.size == 1 && targetNames.size == 1) {
+                targetNames.first()
+            } else {
+                "${targetPlaylistIds.size} playlists"
+            }
+            val videoWord = if (videos.size == 1) "video" else "videos"
+            val msg = when {
+                result.addedTotal == 0 -> "Already in $destination"
+                result.skippedDuplicates > 0 && targetPlaylistIds.size == 1 ->
+                    "Added ${result.addedTotal} new to $destination (${result.skippedDuplicates} already there)"
+                else -> "Added ${videos.size} $videoWord to $destination"
+            }
+            showToast(msg)
+        }
+    }
+
+    fun moveVideosBetweenPlaylists(
+        sourcePlaylistId: String,
+        targetPlaylistIds: Set<String>,
+        videos: List<VideoItem>,
+        targetNames: List<String> = emptyList(),
+    ) {
+        if (targetPlaylistIds.isEmpty() || videos.isEmpty()) return
+        viewModelScope.launch {
+            val snapshot = repo.moveVideosBetweenPlaylists(sourcePlaylistId, targetPlaylistIds, videos)
+            refreshActivePlaylistIfMatches(sourcePlaylistId)
+            val destination = if (targetPlaylistIds.size == 1 && targetNames.size == 1) {
+                targetNames.first()
+            } else {
+                "${targetPlaylistIds.size} playlists"
+            }
+            val count = if (snapshot.removedSourceItems.isNotEmpty()) snapshot.removedSourceItems.size else videos.size
+            val videoWord = if (count == 1) "video" else "videos"
+            if (snapshot.removedSourceItems.isNotEmpty()) {
+                postUndoEvent("Moved $count $videoWord to $destination") {
+                    viewModelScope.launch {
+                        repo.restoreMoveSnapshot(snapshot)
+                        refreshActivePlaylistIfMatches(sourcePlaylistId)
+                    }
+                }
+            } else {
+                showToast("Added $count $videoWord to $destination")
+            }
+        }
+    }
+
+    fun createPlaylistInline(name: String, onCreated: (String) -> Unit) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val id = repo.createPlaylist(name = trimmed)
+            onCreated(id)
+        }
+    }
+
+    fun createPlaylistAndOrganize(
+        name: String,
+        description: String = "",
+        videos: List<VideoItem> = emptyList(),
+        moveFromPlaylistId: String? = null,
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val cover = videos.firstOrNull()?.thumbnailUrl.orEmpty()
+            val id = repo.createPlaylist(name = trimmed, description = description, coverUrl = cover)
+            if (videos.isNotEmpty()) {
+                if (moveFromPlaylistId != null) {
+                    val snapshot = repo.moveVideosBetweenPlaylists(moveFromPlaylistId, setOf(id), videos)
+                    refreshActivePlaylistIfMatches(moveFromPlaylistId)
+                    val count = if (snapshot.removedSourceItems.isNotEmpty()) snapshot.removedSourceItems.size else videos.size
+                    val videoWord = if (count == 1) "video" else "videos"
+                    postUndoEvent("Moved $count $videoWord to \"$trimmed\"") {
+                        viewModelScope.launch {
+                            repo.restoreMoveSnapshot(snapshot)
+                            refreshActivePlaylistIfMatches(moveFromPlaylistId)
+                        }
+                    }
+                } else {
+                    repo.addVideosToPlaylists(setOf(id), videos)
+                    showToast("Created \"$trimmed\" (${videos.size} videos)")
+                }
+            } else {
+                showToast("Created playlist \"$trimmed\"")
+            }
+        }
+    }
+
+    fun mergePlaylists(
+        sourcePlaylistIds: Set<String>,
+        targetPlaylistId: String,
+        targetName: String,
+        deleteSources: Boolean = false,
+    ) {
+        if (sourcePlaylistIds.isEmpty()) return
+        viewModelScope.launch {
+            val added = repo.mergePlaylists(sourcePlaylistIds, targetPlaylistId, deleteSources)
+            refreshActivePlaylistIfMatches(targetPlaylistId)
+            val msg = when {
+                added == 0 -> "All videos already in \"$targetName\""
+                deleteSources -> "Merged $added new videos into \"$targetName\""
+                else -> "Merged $added new videos into \"$targetName\" (source kept)"
+            }
+            showToast(msg)
+        }
+    }
+
+    fun removeDuplicateItemsFromPlaylist(playlistId: String) {
+        viewModelScope.launch {
+            val removed = repo.removeDuplicateItemsFromPlaylist(playlistId)
+            refreshActivePlaylistIfMatches(playlistId)
+            showToast(if (removed > 0) "Removed $removed duplicate items" else "No duplicates found")
+        }
+    }
+
+    private suspend fun refreshActivePlaylistIfMatches(playlistId: String) {
+        val current = _playlistPage.value
+        val activePl = current.playlist ?: return
+        if (activePl.id != playlistId || !activePl.isLocal || activePl.isDownloaded) return
+        val items = repo.getPlaylistItems(playlistId).map {
+            VideoItem(
+                id = it.videoId,
+                url = it.url,
+                title = it.title,
+                channelName = it.channelName,
+                channelId = it.channelId,
+                channelUrl = it.channelUrl,
+                channelAvatarUrl = it.channelAvatarUrl,
+                thumbnailUrl = it.thumbnailUrl,
+                durationSeconds = it.durationSeconds,
+                playlistId = it.playlistId,
+                addedAtMs = it.addedAt,
+                positionOrder = it.position,
+            )
+        }
+        rawPlaylistVideos = items
+        _playlistPage.update {
+            it.copy(
+                playlist = activePl.copy(videoCount = items.size),
+                videos = VideoSorter.sortVideos(items, it.sortPreference),
+            )
         }
     }
 
