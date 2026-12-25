@@ -58,10 +58,10 @@ object SubscriptionImporter {
 
             val extractedId = when {
                 channelIdRegex.matches(rawId) -> rawId
-                channelUrlIdRegex.find(rawUrl) != null -> channelUrlIdRegex.find(rawUrl)!!.groupValues[1]
-                channelUrlIdRegex.find(rawId) != null -> channelUrlIdRegex.find(rawId)!!.groupValues[1]
-                rawId.startsWith("UC") && rawId.length >= 16 -> rawId
-                else -> continue
+                else -> channelUrlIdRegex.find(rawUrl)?.groupValues?.get(1)
+                    ?: channelUrlIdRegex.find(rawId)?.groupValues?.get(1)
+                    ?: rawId.takeIf { it.startsWith("UC") && it.length >= 16 }
+                    ?: continue
             }
 
             val url = when {

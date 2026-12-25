@@ -1,13 +1,16 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- Preserve user preferences (DataStore) and local library database (Room) -->
+    <include domain="file" path="datastore/lumen_prefs.preferences_pb" />
+    <include domain="database" path="lumen_local.db" />
+    <include domain="database" path="lumen_local.db-wal" />
+    <include domain="database" path="lumen_local.db-shm" />
+
+    <!-- Exclude large ephemeral caches and offline downloaded media -->
+    <exclude domain="root" path="cache/lumen_stream_cache" />
+    <exclude domain="root" path="cache/lumen_image_cache" />
+    <exclude domain="root" path="cache/lumen_dl_tmp" />
+    <exclude domain="file" path="LumenDownloads" />
+    <exclude domain="file" path="offline_thumbnails" />
+    <exclude domain="external" path="." />
 </full-backup-content>

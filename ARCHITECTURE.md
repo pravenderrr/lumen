@@ -1,6 +1,6 @@
 # Lumen Architecture
 
-This document maps Lumen's runtime structure, dependency wiring, state-driven navigation, persistence schema, playback and download pipelines, theming/motion system, and test coverage.
+This document maps Lumen's runtime structure, dependency wiring, state-driven navigation, persistence schema, adaptive playback and recovery pipelines, lifecycle/PiP controls, SponsorBlock, offline downloads, theming/motion system, and test coverage.
 
 ## High-Level System Map
 
@@ -18,9 +18,10 @@ This document maps Lumen's runtime structure, dependency wiring, state-driven na
 +-----------------------------------------------------------------------+
 |                   State & Coordination Layer                          |
 |  LumenViewModel + HomeFeedLoader   |   PlaybackController             |
-|  QueueDragController               |   QueuePreloader                 |
+|  QueueDragController               |   QueuePreloader (10 min TTL)    |
 |  QueueRadioCoordinator             |   SponsorBlockController         |
 |  WatchHistoryTracker               |   PipController                  |
+|  AdaptiveQualityPolicy             |   DiagnosticsLogger              |
 +-----------------------------------+-----------------------------------+
                                     |
                                     v
@@ -48,8 +49,9 @@ This document maps Lumen's runtime structure, dependency wiring, state-driven na
 
 ## Dependency Injection (`AppContainer`)
 
-Lumen uses manual constructor injection via `com.example.di.AppContainer` (no Hilt or Dagger). Singletons wired inside `AppContainer` include:
+Lumen uses manual constructor injection via `com.example.di.AppContainer` (no Hilt or Dagger). Exposed singletons and context include:
 
+- **Application Context**: `appContext` (used safely by `LumenViewModel` for cache inspection/clearing without leaking an `Activity`)
 - **Networking**: `okHttpClient`, `streamingOkHttpClient`, `downloadOkHttpClient`, `okHttpDownloader`, `connectivityMonitor`
 - **Persistence**: `database` (`LumenDatabase`), `repository` (`LumenRepository`), `preferencesManager` (`PreferencesManager`)
 - **Extraction & Metadata**: `extractor` (`YouTubeExtractorService`), `sponsorBlockClient`, `paletteCache`
@@ -62,9 +64,9 @@ Navigation is **state-driven** rather than `navigation-compose`:
 
 - `LumenNavHost` switches between top-level `AppTab` entries and a `private sealed interface DetailRoute` stack.
 - Tab and detail transitions use `AnimatedContent` with pointer-consuming overlays on exiting panes so taps cannot leak through mid-transition.
-- **Persistent hosting**: Screen scroll states and the `TextureView` video player surface host live **strictly outside** `AnimatedContent` so switching tabs or opening detail routes never tears down playback or resets scroll positions.
+- **Persistent hosting**: Screen scroll states and the video player surface host live **strictly outside** `AnimatedContent` so switching tabs or opening detail routes never tears down playback or resets scroll positions.
+- **Bottom navigation**: Sliding-pill active indicator behind icon and label.
 - `WatchPlayerOverlay` sits above tab content and transitions continuously between `MiniPlayerBar` and the full watch sheet using a single `expandProgress` animation driver.
-- `PipController` coordinates Android Picture-in-Picture entry and layout adaptation.
 
 ## Persistence Layer
 
@@ -74,6 +76,8 @@ Navigation is **state-driven** rather than `navigation-compose`:
 
 - **`MIGRATION_1_2`**: Adds `isPinned` to `channel_groups` and `playlists`.
 - **`MIGRATION_2_3`**: Adds `description` to `playlists` and `position` to `watch_later`.
+- **Feed cache hygiene**: `LumenDao.pruneSubscriptionFeedCache(maxRows = 500, minFetchedAtMs = 0L)` caps cached subscription feed growth.
+- **Lightweight queries**: `getLikedChannelIds()` runs `SELECT DISTINCT channelId FROM liked_videos WHERE channelId != ''` so `QueueRadioCoordinator` avoids loading full liked-video rows. `completedDownloads` exposes filtered completed rows for accurate storage accounting.
 
 **13 Entities (`data/local/Entities.kt`)**:
 
@@ -88,48 +92,81 @@ Navigation is **state-driven** rather than `navigation-compose`:
 | `DislikedVideoEntity` | Disliked videos used for filtering/recommendations |
 | `PlaylistEntity` | User playlists (supports `isPinned` and `description`) |
 | `PlaylistItemEntity` | Ordered playlist membership |
-| `DownloadEntity` | Offline download metadata, status, and file path |
+| `DownloadEntity` | Offline download metadata, status, byte counts, and file path |
 | `SearchHistoryEntity` | Recent local search queries |
 | `ChannelAffinityEntity` | Local channel engagement weights for feed ranking |
 | `CachedFeedItemEntity` | Cached feed entries for fast startup |
 
-### DataStore (`PreferencesManager`)
+### DataStore (`PreferencesManager` — `lumen_prefs`)
 
-Stores lightweight client-side preferences (playback defaults, Shorts filtering toggles, canonical sort directions, UI/theme options, and organizer preferences).
+- Stores lightweight client-side preferences: playback & quality defaults, Shorts filtering, canonical sort directions, theme/appearance, SponsorBlock categories, background audio mode, and **`pipEnabled` (default `false`)**.
+- Recovers cleanly from `IOException` by emitting `emptyPreferences()`.
+- Encodes `sortPreferences` as JSON (`encodeSortMap` / `decodeSortMap`) with a backward-compatible fallback for legacy `;`/`=`/`:` strings.
+- `resetPlaybackDefaults()` resets strictly playback, caption, gesture, background audio, and PiP defaults without touching user library data or downloads.
 
-## Playback & Media3 Pipeline
+### Backup & Data Extraction (`res/xml/`)
 
-1. **Extraction**: `YouTubeExtractorService` wraps NewPipeExtractor (`v0.27.1`) using `OkHttpDownloader` to resolve adaptive DASH video/audio streams, metadata, chapters, comments, and subtitle tracks.
-2. **Stream Construction & Caching**: `MediaSourceBuilder` builds Media3 sources backed by `StreamCacheProvider` and `streamingOkHttpClient`. `AudioTrackSelector` selects preferred audio tracks.
-3. **Background Service**: `LumenPlaybackService` integrates Media3 `MediaSession` for lock-screen/notification controls, background audio, and PiP continuity.
-4. **Surface & Gestures**: `PlayerSurfaceWithGestures` hosts a `TextureView` with `RESIZE_MODE_FIT`. `PlaybackScrubber` isolates seek dragging (`isScrubbing`) from periodic playback position updates.
-5. **Subtitles**: `SidecarSubtitleParser` parses external subtitle tracks and feeds `SubtitleOverlay` via a dedicated ticker rather than relying on native ExoPlayer subtitle cues.
-6. **SponsorBlock**: `SponsorBlockClient` fetches skip segments; `SponsorBlockController` handles automatic skipping and timeline markers.
-7. **Queue Management**:
-   - `PlaybackController` owns authoritative queue state and applies moves via the pure helper `applyQueueMove(entries, currentIndex, fromIndex, toIndex)`.
-   - `QueuePreloader` warms upcoming items; `QueueRadioCoordinator` appends related radio tracks when enabled.
-   - `QueueDragController` isolates drag/swap/settle/handoff math (`QueueDragMath`) so 60/90/120 Hz reordering stays flicker-free and scroll-locked.
+Both `backup_rules.xml` (API < 31) and `data_extraction_rules.xml` (API 31+ `<cloud-backup>` and `<device-transfer>`) explicitly include `datastore/lumen_prefs.preferences_pb` and `lumen_local.db` (plus `-wal` and `-shm`) while excluding `cache/lumen_stream_cache`, `cache/lumen_image_cache`, `cache/lumen_dl_tmp`, `LumenDownloads`, `offline_thumbnails`, and external storage.
+
+## Playback, Adaptive Quality & Recovery Pipeline
+
+1. **Extraction**: `YouTubeExtractorService` wraps NewPipeExtractor (`v0.27.1`) using `OkHttpDownloader` to resolve adaptive DASH video/audio streams, metadata, chapters, comments, and subtitle tracks. Artwork and secondary metadata load asynchronously without blocking playback startup.
+2. **Fast-Start Buffering & Service**: `LumenPlaybackService` configures `DefaultLoadControl` with `15_000 ms` min buffer, `45_000 ms` max buffer, `1_000 ms` playback start buffer, and `2_000 ms` post-rebuffer threshold (`setPrioritizeTimeOverSizeThresholds(true)`).
+3. **Upstream-Only Bandwidth Metering & `AdaptiveQualityPolicy`**:
+   - `LumenPlaybackService` creates `DefaultBandwidthMeter`, passes it to `ExoPlayer.Builder`, and wires it directly into `MediaSourceBuilder.setBandwidthMeter(meter)` so only upstream HTTP transfers (`OkHttpDataSource.Factory`) feed throughput samples (cache hits are excluded). The reference is cleared on `onDestroy()`.
+   - `AdaptiveQualityPolicy` (Balanced profile, pure Kotlin) uses EMA smoothing (`alpha = 0.30`), requires **1.30x** headroom and `>= 2` samples before upgrading, downgrades below **0.90x** (accelerated below **0.60x** or after `>= 2` rebuffers in a `30 s` window), enforces **12 s** routine / **3 s** rebuffer cooldowns, and **never** overrides manual quality selection.
+4. **Error Recovery**:
+   - Expired CDN links and invalid range responses (`HTTP 403`, `410`, `416`) bypass retrying stale cached URLs via `PlaybackController.isExpiredOrRangeError(...)` and go straight to fresh extraction while dropping the stale `QueuePreloader` bundle.
+   - `retryStep` resets after `15_000 ms` (`SUSTAINED_PLAYBACK_RESET_MS`) of healthy playback.
+5. **Stream Cache (`StreamCacheProvider`)**: Single process-wide 400 MB LRU `SimpleCache` (`lumen_stream_cache`). Provides `evictForVideo(...)`, `getCacheSpaceBytes(context)`, and thread-safe `clearAll(context)` (both active `SimpleCache` key removal and `instance == null` fallback directory deletion run strictly inside `synchronized(lock)` to prevent init-vs-clear races).
+6. **Surface & Scrubber**:
+   - `PlayerSurfaceWithGestures` renders via `TextureView` (`AppConfig.USE_TEXTURE_VIEW_PLAYER = true`), with a `surfaceView.tag` rebind guard in the `SurfaceView` fallback branch.
+   - `PlaybackScrubber` renders a YouTube-style stacked full-width Canvas track (`16.dp` portrait / `24.dp` fullscreen symmetrical margins), scopes `withFrameNanos` smooth interpolation inside the Canvas draw phase, and derives timestamps at 1-second granularity.
+7. **Subtitles**: `SidecarSubtitleParser` uses precompiled regex constants to parse WebVTT/SRT/TTML/SRV3 tracks and feeds `SubtitleOverlay` via a dedicated ticker.
+8. **Queue, Preloading & Radio**:
+   - `PlaybackController` owns authoritative queue state and applies moves via `applyQueueMove(entries, currentIndex, fromIndex, toIndex)`.
+   - `QueuePreloader` caches upcoming extracted bundles with a **10-minute TTL** (`DEFAULT_BUNDLE_TTL_MS`).
+   - `QueueRadioCoordinator` uses `repository.getLikedChannelIds()` and prunes expired cooldown entries in-place via `pruneExpiredAndCollectCooldownIds(...)`.
    - `WatchHistoryTracker` applies `ResumePositionPolicy` to persist watch progress.
 
-## Offline Downloads Pipeline
+## Lifecycle, PiP & Diagnostics
 
-- `LumenDownloadManager` coordinates download requests via `downloadOkHttpClient` and persists status in `DownloadEntity`.
-- `LumenDownloadService` runs downloads in the background.
-- `Mp4MuxerHelper` combines separated adaptive video and audio streams into playable local MP4 files.
-- `DownloadsOrganizer` manages user-selected storage locations via Android `DocumentFile`.
+- **Background Play Enforcement**: `PlaybackUiState.isBackgroundPlayEffective` resolves `videoBackgroundPlayOverride ?: isBackgroundAudioMode`. `MainActivity.onStop()` pauses playback whenever background play is disabled and the activity is neither rotating nor entering/in PiP.
+- **Opt-In Picture-in-Picture (`PipController`)**:
+  - Gated behind `prefs.pipEnabled` (default `false`): hides the player PiP button, disables API 31+ `autoEnter`, and skips API 26–30 `onUserLeaveHint()` when OFF.
+  - Dynamically computes aspect ratio from the active video's `videoWidth` / `videoHeight` (fallback `16:9`), clamped via `computeClampedAspectRatioPair(...)` to `419:1000..239:100` (`0.419..2.39`).
+  - Checks the `Boolean` return value of `enterPictureInPictureMode(params)` and resets `isTransitioningToPipState` to `false` immediately if entry fails or params are null.
+- **Crash Diagnostics (`DiagnosticsLogger`)**: Installs a chained `UncaughtExceptionHandler` writing to `filesDir/last_crash.txt` and loads saved reports asynchronously on a daemon thread (`lumen-crash-log-loader`) without blocking startup.
+
+## SponsorBlock Integration
+
+- `SponsorBlockClient` queries all configured categories including `"poi_highlight"`, retaining zero-length highlight timestamps (`endMs == startMs`).
+- `SponsorBlockController.isAutoSkippable(...)` **never auto-skips** `poi_highlight` segments.
+- `PlayerControlsOverlay` isolates the `"Jump to Highlight"` pill inside a standalone `SponsorBlockHighlightPill` composable so 1-second `progressFlow` ticks only recompose the pill. It stays visible until passed, tapped (`jumpToHighlight`), or dismissed (`dismissHighlight`).
+- Auto-skip notifications render a polished `"Skipped <Category>"` pill with a category color dot (`sponsorSegmentColor`), `"Undo"`, and a dismiss `×` button.
+- `QualitySettingsSheet` renders a `SponsorBlockSummaryCard` listing detected categories, counts, total saved duration, and tap-to-jump support for highlights.
+
+## Offline Downloads & Storage Dashboard
+
+- `LumenDownloadManager` coordinates downloads over `downloadOkHttpClient`, uses `CoroutineStart.LAZY` for atomic job registration before launch, guards Room writes with a mutex/generation pattern, stages temp chunks in `cacheDir/lumen_dl_tmp`, and cleans up orphaned SAF URIs on failure/cancellation.
+- `LumenDownloadService` runs foreground download notifications.
+- `Mp4MuxerHelper` muxes adaptive video and audio tracks into standalone local MP4 files.
+- `DownloadsOrganizer` manages user-chosen SAF storage trees via `DocumentFile`.
+- **Storage & Cache Dashboard (`LumenViewModel.refreshStorageUsage`)**: Computes Stream Cache (`StreamCacheProvider.getCacheSpaceBytes`), Image Cache (`cacheDir/lumen_image_cache`, 120 MB cap), and Offline Downloads (`repo.completedDownloads.first()` summing `maxOf(totalBytes, downloadedBytes).coerceAtLeast(0L)`) on `Dispatchers.IO`. One-tap clear buttons clear strictly Stream Cache or Coil 3 memory/disk Image Cache.
 
 ## Artwork, Theming & Motion
 
-- **Artwork Loading (`LumenArtworkImage.kt`)**: Wraps Coil 3 (`coil3-compose` + `coil3-network-okhttp`) using a canonical shared `memoryCacheKey` (exact resolved URL or `file:<path>`) across Home, Search, Watch, and Queue so cached thumbnails display instantly without re-decoding. Queue rows explicitly pass `crossfade = false`.
-- **Theme (`ui/theme/`)**: `Color.kt`, `Type.kt`, `Theme.kt`, and `PaletteCache` provide Material 3 styling with artwork-driven accents.
-- **Motion (`MotionTokens.kt`)**: Centralizes `StandardEaseOut`, `StandardEaseIn`, `MICRO_MS` / `CONTENT_MS` / `SCREEN_MS`, non-bouncy springs (`SmoothIntOffsetSpring`, settle springs), `FixedIconSwap`, `pressScale` / `applePressScale` (with shared `MutableInteractionSource` and clipped ripple), and `rememberShouldAnimateInfinite()` (respects both `Lifecycle.State.RESUMED` and system `ANIMATOR_DURATION_SCALE > 0f`).
+- **Artwork Loading (`LumenArtworkImage.kt`)**: Wraps Coil 3 (`coil3-compose` + `coil3-network-okhttp`) using a canonical shared `memoryCacheKey` across Home, Search, Watch, and Queue so cached thumbnails render instantly. Queue rows disable crossfade (`crossfade = false`).
+- **Theme (`ui/theme/`)**: `Color.kt` (including SponsorBlock & `HighlightColor` tokens), `Type.kt` (`DisplayFontFamily` using `plus_jakarta_sans.ttf` with `FontSynthesis.Weight`), `Theme.kt`, and `PaletteCache`.
+- **Launcher & Splash Icon**: Centered geometric play prism (`y = 54.0` inside `(54, 54)` outer glow circle) across `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, and all 10 static square/round mipmap PNGs (`mdpi`–`xxxhdpi`).
+- **Motion (`MotionTokens.kt`)**: Centralizes easing curves, non-bouncy springs, `FixedIconSwap`, `pressScale` / `applePressScale`, and `rememberShouldAnimateInfinite()`.
 
 ## Package Map (`app/src/main/java/com/example/`)
 
 | Package | Responsibility |
 | --- | --- |
 | `(root)` | `LumenApp`, `MainActivity` |
-| `config/` | `AppConfig` constants |
+| `config/` | `AppConfig` constants & defaults |
 | `data/local/` | `Entities`, `LumenDao`, `LumenDatabase` |
 | `data/network/` | `ConnectivityMonitor`, `OkHttpDownloader`, `SponsorBlockClient`, `YouTubeExtractorService` |
 | `data/preferences/` | `PreferencesManager` (DataStore) |
@@ -138,8 +175,8 @@ Stores lightweight client-side preferences (playback defaults, Shorts filtering 
 | `di/` | `AppContainer` |
 | `domain/` | `ArtworkUrlResolver`, `AudioTrackSelector`, `LumenExporter`, `PaletteCache`, `RecommendationEngine`, `ResumePositionPolicy`, `SubscriptionImporter`, `VideoContentFilter`, `VideoSorter` |
 | `downloads/` | `DownloadsOrganizer`, `LumenDownloadManager`, `LumenDownloadService`, `Mp4MuxerHelper` |
-| `model/` | `Models` |
-| `playback/` | `LumenPlaybackService`, `MediaSourceBuilder`, `PlaybackController`, `QueuePreloader`, `QueueRadioCoordinator`, `SidecarSubtitleParser`, `SponsorBlockController`, `StreamCacheProvider`, `WatchHistoryTracker` |
+| `model/` | `Models` & formatters |
+| `playback/` | `AdaptiveQualityPolicy`, `LumenPlaybackService`, `MediaSourceBuilder`, `PlaybackController`, `QueuePreloader`, `QueueRadioCoordinator`, `SidecarSubtitleParser`, `SponsorBlockController`, `StreamCacheProvider`, `WatchHistoryTracker` |
 | `ui/components/` | `BackupSheets`, `CollectionComponents`, `DownloadsOrganizerDialogs`, `GroupSheets`, `LumenArtworkImage`, `LumenChrome`, `OrganizeSheet`, `VideoActionDialogs` |
 | `ui/navigation/` | `LumenNavHost`, `PipController` |
 | `ui/player/` | `ChaptersCommentsSheets`, `MiniPlayerBar`, `PlaybackScrubber`, `PlayerControlsOverlay`, `PlayerSurfaceWithGestures`, `QueueDragController`, `QueueSection`, `SubtitleOverlay`, `VideoMetaSection`, `WatchPlayerOverlay` |
@@ -150,9 +187,28 @@ Stores lightweight client-side preferences (playback defaults, Shorts filtering 
 
 ## Test Suite Overview (`app/src/test/`)
 
-Run all local JVM and Robolectric tests with `./gradlew :app:testDebugUnitTest` (16 test files, configured via `robolectric.properties`):
+Run all **19** local JVM and Robolectric test files with `./gradlew :app:testDebugUnitTest`:
 
-- **Queue & Playback**: `QueueReorderParityTest`, `AudioTrackSelectorTest`, `ResolutionTierTest`, `SidecarSubtitleParserTest`, `ResumePositionAndChunkTest`
-- **Domain & Filtering**: `ArtworkUrlResolverTest`, `VideoContentFilterTest`, `VideoSorterTest`, `DescriptionParserTest`, `DateTimeFormattersTest`
-- **Downloads & Backup**: `DownloadsOrganizerTest`, `Mp4MuxerHelperTest`, `LumenExporterTest`, `SubscriptionImporterTest`
-- **Baseline / Smoke**: `ExampleRobolectricTest`, `ExampleUnitTest`
+- **Playback, Adaptive Quality, PiP & SponsorBlock (7)**:
+  - `playback/AdaptiveQualityPolicyTest.kt`
+  - `playback/PlaybackRecoveryPolicyTest.kt`
+  - `playback/PipSponsorCooldownTest.kt`
+  - `playback/QueueReorderParityTest.kt`
+  - `AudioTrackSelectorTest.kt`
+  - `ResolutionTierTest.kt`
+  - `SidecarSubtitleParserTest.kt`
+- **Domain, Filtering & Formatting (6)**:
+  - `domain/ResumePositionAndChunkTest.kt`
+  - `ArtworkUrlResolverTest.kt`
+  - `VideoContentFilterTest.kt`
+  - `VideoSorterTest.kt`
+  - `DescriptionParserTest.kt`
+  - `DateTimeFormattersTest.kt`
+- **Downloads & Backup (4)**:
+  - `DownloadsOrganizerTest.kt`
+  - `Mp4MuxerHelperTest.kt`
+  - `LumenExporterTest.kt`
+  - `SubscriptionImporterTest.kt`
+- **Baseline / Smoke (2)**:
+  - `ExampleRobolectricTest.kt`
+  - `ExampleUnitTest.kt`
