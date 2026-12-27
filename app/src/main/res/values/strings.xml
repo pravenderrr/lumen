@@ -36,4 +36,6 @@
     <string name="label_channels">Channels</string>
     <string name="label_playlists">Playlists</string>
     <string name="label_shorts">Shorts</string>
+    <string name="share_play_in_lumen">Play in Lumen</string>
+    <string name="share_error_no_supported_link">No supported YouTube link found</string>
 </resources>

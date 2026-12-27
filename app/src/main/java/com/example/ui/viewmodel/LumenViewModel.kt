@@ -167,6 +167,11 @@ data class OrganizerUiState(
     val summary: OrganizerSummary? = null,
 )
 
+sealed interface SharedNavigationEvent {
+    data class OpenPlaylist(val playlistId: String, val url: String) : SharedNavigationEvent
+    data class OpenChannel(val url: String) : SharedNavigationEvent
+}
+
 @OptIn(FlowPreview::class)
 class LumenViewModel(
     val container: AppContainer,
@@ -297,6 +302,9 @@ class LumenViewModel(
     private val _undoEvent = MutableStateFlow<UndoAction?>(null)
     val undoEvent: StateFlow<UndoAction?> = _undoEvent.asStateFlow()
 
+    private val _sharedNavigationEvent = MutableStateFlow<SharedNavigationEvent?>(null)
+    val sharedNavigationEvent: StateFlow<SharedNavigationEvent?> = _sharedNavigationEvent.asStateFlow()
+
     private val _organizerState = MutableStateFlow(OrganizerUiState())
     val organizerState: StateFlow<OrganizerUiState> = _organizerState.asStateFlow()
     private val organizerCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -352,6 +360,18 @@ class LumenViewModel(
 
     fun clearUndoEvent() {
         _undoEvent.value = null
+    }
+
+    fun requestOpenSharedPlaylist(playlistId: String, url: String) {
+        _sharedNavigationEvent.value = SharedNavigationEvent.OpenPlaylist(playlistId = playlistId, url = url)
+    }
+
+    fun requestOpenSharedChannel(url: String) {
+        _sharedNavigationEvent.value = SharedNavigationEvent.OpenChannel(url = url)
+    }
+
+    fun clearSharedNavigationEvent() {
+        _sharedNavigationEvent.value = null
     }
 
     fun clearCrashReport() {

@@ -23,7 +23,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.model.FormatUtils
+import com.example.domain.ParsedYouTubeLink
+import com.example.domain.YouTubeLinkParser
 import com.example.model.PlayerSheetState
 import com.example.model.ThemeMode
 import com.example.model.VideoItem
@@ -145,37 +146,63 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        val host = data.host?.lowercase().orEmpty()
-        val isYouTubeHost = host == "youtu.be" ||
-            host == "youtube.com" ||
-            host.endsWith(".youtube.com")
-        if (!isYouTubeHost) return
+        if (intent == null) return
+        val action = intent.action
 
-        val url = data.toString()
-        val path = data.path.orEmpty()
-        val isPlayableVideoPath = when {
-            host == "youtu.be" -> path.trim('/').matches(VIDEO_ID_REGEX)
-            path.startsWith("/watch") -> data.getQueryParameter("v")?.matches(VIDEO_ID_REGEX) == true
-            path.startsWith("/shorts/") -> path.removePrefix("/shorts/").substringBefore('/').matches(VIDEO_ID_REGEX)
-            path.startsWith("/live/") -> path.removePrefix("/live/").substringBefore('/').matches(VIDEO_ID_REGEX)
-            path.startsWith("/embed/") -> path.removePrefix("/embed/").substringBefore('/').matches(VIDEO_ID_REGEX)
-            else -> false
+        val parsed = when (action) {
+            Intent.ACTION_SEND -> {
+                val rawType = intent.type
+                if (rawType != null && !rawType.startsWith("text/plain", ignoreCase = true)) return
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                val result = YouTubeLinkParser.parseFromSharedText(sharedText)
+                // Consume share payload so rotation or recreation does not replay or re-toast it.
+                intent.action = null
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                intent.removeExtra(Intent.EXTRA_SUBJECT)
+                if (result == null) {
+                    viewModel.showToast(getString(R.string.share_error_no_supported_link))
+                    return
+                }
+                result
+            }
+            Intent.ACTION_VIEW -> {
+                val rawUrl = intent.dataString ?: return
+                val result = YouTubeLinkParser.parseUrl(rawUrl)
+                    ?: YouTubeLinkParser.parseFromSharedText(rawUrl)
+                // Consume deep link data so rotation does not replay it.
+                intent.action = null
+                intent.data = null
+                result ?: return
+            }
+            else -> return
         }
-        if (!isPlayableVideoPath) return
 
-        val vid = FormatUtils.extractVideoId(url)
-        if (!vid.matches(VIDEO_ID_REGEX)) return
-
-        viewModel.playbackController.playSingleVideo(
-            VideoItem(
-                id = vid,
-                url = url,
-                title = "Loading video…",
-                channelName = "YouTube",
-            ),
-            openExpanded = true,
-        )
+        when (parsed) {
+            is ParsedYouTubeLink.Video -> {
+                viewModel.playbackController.playSingleVideo(
+                    video = VideoItem(
+                        id = parsed.videoId,
+                        url = parsed.canonicalUrl,
+                        title = "Loading video…",
+                        channelName = "YouTube",
+                        isShort = parsed.isShort,
+                    ),
+                    openExpanded = true,
+                    startPositionMs = parsed.startPositionMs,
+                )
+            }
+            is ParsedYouTubeLink.Playlist -> {
+                viewModel.requestOpenSharedPlaylist(
+                    playlistId = parsed.playlistId,
+                    url = parsed.canonicalUrl,
+                )
+            }
+            is ParsedYouTubeLink.Channel -> {
+                viewModel.requestOpenSharedChannel(url = parsed.canonicalUrl)
+            }
+        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -239,9 +266,5 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pipController.unregister()
         super.onDestroy()
-    }
-
-    companion object {
-        private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
     }
 }

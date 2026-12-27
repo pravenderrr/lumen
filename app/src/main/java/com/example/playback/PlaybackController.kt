@@ -648,6 +648,7 @@ class PlaybackController(
         video: VideoItem,
         openExpanded: Boolean = true,
         forceAudioOnly: Boolean = false,
+        startPositionMs: Long? = null,
     ) {
         flushWatchHistory()
         ensureServiceStarted()
@@ -704,7 +705,13 @@ class PlaybackController(
         }
         observeActiveVideoFlags(video)
         extractAmbientColorAsync(video)
-        launchStreamForVideo(video, token, fetchRelatedForUpNext = true, forceAudioOnly = forceAudioOnly)
+        launchStreamForVideo(
+            video = video,
+            token = token,
+            fetchRelatedForUpNext = true,
+            forceAudioOnly = forceAudioOnly,
+            overrideResumeMs = startPositionMs,
+        )
     }
 
     fun playPlaylist(

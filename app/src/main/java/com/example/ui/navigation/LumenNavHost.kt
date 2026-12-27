@@ -113,6 +113,7 @@ import com.example.ui.screens.SubscriptionsScreen
 import com.example.ui.theme.LocalLumenExtras
 import com.example.ui.theme.LocalShowThumbnailResumeBars
 import com.example.ui.viewmodel.LumenViewModel
+import com.example.ui.viewmodel.SharedNavigationEvent
 import kotlinx.coroutines.launch
 
 private sealed interface DetailRoute {
@@ -165,6 +166,7 @@ fun LumenAppShell(
     val vmSubscribeBanner by viewModel.subscribeBannerEvent.collectAsStateWithLifecycle()
     val playerSubscribeBanner by viewModel.playbackController.subscribeBannerEvent.collectAsStateWithLifecycle()
     val playerNoticeEvent by viewModel.playbackController.playerNoticeEvent.collectAsStateWithLifecycle()
+    val sharedNavigationEvent by viewModel.sharedNavigationEvent.collectAsStateWithLifecycle()
 
     val likedIds = remember(liked) { liked.map { it.id }.toSet() }
     val watchLaterIds = remember(watchLater) { watchLater.map { it.id }.toSet() }
@@ -251,6 +253,34 @@ fun LumenAppShell(
             }
             viewModel.clearUndoEvent()
         }
+    }
+    LaunchedEffect(sharedNavigationEvent) {
+        val evt = sharedNavigationEvent ?: return@LaunchedEffect
+        val playerState = viewModel.playbackController.uiState.value
+        if (playerState.activeVideo != null &&
+            (playerState.sheetState == PlayerSheetState.EXPANDED ||
+                playerState.sheetState == PlayerSheetState.FULLSCREEN)
+        ) {
+            viewModel.playbackController.minimizePlayer()
+        }
+        when (evt) {
+            is SharedNavigationEvent.OpenPlaylist -> {
+                viewModel.openRemotePlaylist(
+                    PlaylistItem(
+                        id = evt.playlistId,
+                        url = evt.url,
+                        name = "Loading playlist…",
+                        isLocal = false,
+                    ),
+                )
+                detailRoute = DetailRoute.Playlist
+            }
+            is SharedNavigationEvent.OpenChannel -> {
+                viewModel.openChannelPage(evt.url)
+                detailRoute = DetailRoute.Channel
+            }
+        }
+        viewModel.clearSharedNavigationEvent()
     }
 
     val isPlayerCoveringScreen = playbackState.activeVideo != null &&
